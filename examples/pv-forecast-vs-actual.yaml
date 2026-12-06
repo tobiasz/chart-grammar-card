@@ -1,6 +1,6 @@
 # Solar power today: the forecast of a Solcast-style sensor against what the panels produced. The sensor keeps
 # the forecast in its attributes (`detailedForecast`: half-hourly {period_start, pv_estimate, pv_estimate10,
-# pv_estimate90} in kW); the keys `fields:` does not map are copied, so the band reads the 10–90 % estimates.
+# pv_estimate90} in kW); the keys `fields:` does not map are copied, so the band reads the 10–90% estimates.
 type: custom:chart-grammar-card
 name: Solar, forecast vs actual
 icon: mdi:solar-power-variant

@@ -74,14 +74,25 @@ export function channel(ctx: CardContext, v: unknown): unknown {
   return isExpression(v) ? expressionChannel(ctx, v) : v;
 }
 
-/** Tick / legend format from YAML: "= expression" over `v`, a time pattern ("HH:mm") or {unit, precision}. */
-export function formatOf<F>(ctx: CardContext, v: FormatConfig | null | undefined, fallback: F): ((x: unknown) => string) | F {
+/**
+ * Tick / legend format from YAML: "= expression" over `v`, a time pattern ("HH:mm") or {unit, precision}. A pattern
+ * formats Dates, and the labels of `dates` (category slots: "Jan 2026") as the date they stand for.
+ */
+export function formatOf<F>(
+  ctx: CardContext,
+  v: FormatConfig | null | undefined,
+  fallback: F,
+  dates: ReadonlyMap<unknown, Date> | null = null,
+): ((x: unknown) => string) | F {
   if (v == null) return fallback;
   if (isExpression(v)) {
     const f = compileChartExpression<[v: unknown]>(v, ['v']);
     return (x) => String(f(x, ctx.num));
   }
-  if (typeof v === 'string') return ctx.fmt.pattern(v);
+  if (typeof v === 'string') {
+    const pattern = ctx.fmt.pattern(v);
+    return dates ? (x) => pattern(dates.get(x) ?? x) : pattern;
+  }
   if (typeof v === 'object') return (x) => ctx.fmt.withUnit(ctx.num(x, v.precision ?? 1), v.unit);
   return fallback;
 }

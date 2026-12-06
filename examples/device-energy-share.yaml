@@ -1,5 +1,5 @@
 # Which device used how much of each day's energy, over the last two weeks: daily statistics (`change`) of
-# several energy meters, normalized per day (TanStack's normalize with `by: date`) and stacked to 100 %.
+# several energy meters, normalized per day (TanStack's normalize with `by: date`) and stacked to 100%.
 type: custom:chart-grammar-card
 name: Energy share by device
 icon: mdi:chart-bar-stacked

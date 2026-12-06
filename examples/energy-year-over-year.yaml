@@ -1,0 +1,19 @@
+# House energy per month this year, last year's months behind them: monthly long-term statistics (`change` of the
+# energy meter) on a `month` category axis, which has a slot for every month of the window, and the same dataset
+# with `offset: -1y` laid over it (January of last year in this January's slot). Months and years move by the
+# calendar, not by a fixed number of days.
+type: custom:chart-grammar-card
+name: Energy by month
+icon: mdi:calendar-month
+span: {length: 1y, start: year}
+data:
+  this_year: {statistics: sensor.house_energy, period: month, stat: change}
+  last_year: {statistics: sensor.house_energy, period: month, stat: change, offset: -1y}
+marks:
+  - barY: {data: last_year, x: month, y: v, fill: '#94a3b8', fillOpacity: 0.45, label: last year, precision: 0}
+  - barY: {data: this_year, x: month, y: v, fill: '#8b7cf6', inset: 5, radius: 2, label: this year, precision: 0}
+scales:
+  x: {format: MMM}    # a time pattern on month slots: the month alone ("Jan"), the year is the card's
+  y: {format: {unit: kWh, precision: 0}}
+tooltip:
+  title: "= fmt.date(points[0].datum.t, 'MMMM')"

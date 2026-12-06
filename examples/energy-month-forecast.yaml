@@ -1,0 +1,17 @@
+# The energy of the last months and this month's forecast: a `state:` dataset reads the current state of a forecast
+# sensor (one row at now, so its `month` is this month) and draws it as a pale bar behind what this month used so
+# far, next to the monthly statistics of the months before.
+type: custom:chart-grammar-card
+name: Energy this month
+icon: mdi:chart-timeline-variant
+span: {length: 6mo, end: month}
+header:
+  - {entity: sensor.house_energy_month_forecast, name: forecast this month, precision: 0}
+data:
+  used: {statistics: sensor.house_energy, period: month, stat: change}
+  forecast: {state: sensor.house_energy_month_forecast}
+marks:
+  - barY: {data: forecast, x: month, y: v, fill: '#a78bfa', fillOpacity: 0.3, label: forecast, precision: 0}
+  - barY: {data: used, x: month, y: v, fill: '#8b7cf6', inset: 6, radius: 2, label: used, unit: kWh, precision: 0}
+scales:
+  y: {format: {unit: kWh, precision: 0}}

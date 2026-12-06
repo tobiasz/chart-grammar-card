@@ -57,12 +57,14 @@ Every file in [`examples/`](examples) is a complete card (tested in CI against a
 | [humidifier-runtime-definition](examples/humidifier-runtime-definition.yaml) | the JS `definition` escape hatch |
 | [electricity-price](examples/electricity-price.yaml) | hourly prices for today and tomorrow from a list in attributes (`list:`), bars colored by price, a "now" rule |
 | [weather-forecast](examples/weather-forecast.yaml) | `forecast:` datasets: a daily low–high band and the hourly temperature |
-| [pv-forecast-vs-actual](examples/pv-forecast-vs-actual.yaml) | a Solcast-style PV forecast list against measured solar power, with its 10–90 % band |
+| [pv-forecast-vs-actual](examples/pv-forecast-vs-actual.yaml) | a Solcast-style PV forecast list against measured solar power, with its 10–90% band |
 | [outdoor-rolling-average](examples/outdoor-rolling-average.yaml) | a `pipeline` step: a 24 h rolling average |
 | [energy-cumulative](examples/energy-cumulative.yaml) | energy so far today vs yesterday (`cumulative` and `offset: -1d`) |
 | [bedroom-temperature-distribution](examples/bedroom-temperature-distribution.yaml) | a histogram: a dataset derived with `from:` and `binX` |
 | [typical-day](examples/typical-day.yaml) | a typical day: `groupBy` hour with mean and a min–max band |
-| [device-energy-share](examples/device-energy-share.yaml) | the daily energy share per device, `normalize`d and stacked to 100 % |
+| [device-energy-share](examples/device-energy-share.yaml) | the daily energy share per device, `normalize`d and stacked to 100% |
+| [energy-year-over-year](examples/energy-year-over-year.yaml) | monthly statistics on a `month` axis, last year laid over this year with `offset: -1y` |
+| [energy-month-forecast](examples/energy-month-forecast.yaml) | this month's forecast from a sensor's current state (`state:`) behind the monthly statistics |
 
 ![Electricity prices from a list attribute, a weather forecast, a 24 h rolling average and a typical day built with groupBy, dark theme](https://raw.githubusercontent.com/tobiasz/chart-grammar-card/main/docs/images/sources-transforms-dark.png)
 
@@ -442,7 +444,9 @@ A `format` (of `scales.<axis>`, `axis.ticks` or a legend) is `{unit, precision}`
 | `MM` | 12 | `mm` | 05 |
 
 Month and weekday names follow the language of the user's profile; next to a day (`d MMMM`) a month name takes the form
-a date writes, which differs in some languages. Every chart expression (channels, `values`, formats, domain ends, a
+a date writes, which differs in some languages. On a category axis over the derived `day`, `month` or `year` field, a
+pattern formats the date each slot stands for: `scales: {x: {format: MMM}}` writes "Jan", "Feb", … for month slots
+("Jan 2026" by default). Every chart expression (channels, `values`, formats, domain ends, a
 mark's `tooltip`, `tooltip.title`, facet labels and `definition`) has `fmt`:
 
 - `fmt(v, decimals)`: a number in the user's number format, at most `decimals` decimals (default 1), "–" for no number;

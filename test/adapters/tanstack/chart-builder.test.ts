@@ -484,6 +484,18 @@ describe('months and years', () => {
     assert.deepEqual(domainOf(sceneOf(builder(config('year'), data, years)), 'x'), [2024, 2025, 2026]);
   });
 
+  it('formats day, month and year slots by a time pattern', () => {
+    const bars = (x: string, format: string, range: ChartWindow): string[] => ticksOf(sceneOf(builder(
+      { data: { e: { statistics: 'sensor.t', period: 'day' } }, marks: [{ barY: { x, y: 'v' } }], scales: { x: { format } } },
+      { e: [{ month: PL.month(new Date(2026, 0, 1)), day: PL.day(new Date(2026, 11, 1)), year: 2026, v: 1 }] },
+      range,
+    )), 'x');
+    assert.deepEqual(bars('month', 'MMM', YEAR).slice(0, 3), ['sty', 'lut', 'mar']);
+    const week = { start: new Date(2026, 10, 30).getTime(), end: new Date(2026, 11, 7).getTime(), now: NOW };
+    assert.deepEqual(bars('day', 'ddd d', week).slice(0, 2), ['pon. 30', 'wt. 1']);
+    assert.deepEqual(bars('year', "'yy", { start: new Date(2025, 0, 1).getTime(), end: NOW, now: NOW }), ["'25", "'26"]);
+  });
+
   it('labels the ticks of a time axis that steps by months with the month', () => {
     const data = { t: [0, 6, 11].map((m) => ({ t: new Date(2026, m, 1), v: m })) };
     const labels = ticksOf(sceneOf(builder({ data: { t: { statistics: 'sensor.t', period: 'month' } }, marks: [{ lineY: { x: 't', y: 'v' } }] }, data, YEAR)), 'x');

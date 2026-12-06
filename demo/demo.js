@@ -27,6 +27,8 @@ const EXAMPLES = [
   'bedroom-temperature-distribution.yaml',
   'typical-day.yaml',
   'device-energy-share.yaml',
+  'energy-year-over-year.yaml',
+  'energy-month-forecast.yaml',
 ];
 
 // Minimal stand-ins for the Home Assistant elements the card uses.

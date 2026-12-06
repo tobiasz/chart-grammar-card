@@ -231,16 +231,23 @@ function axisValues(ctx: CardContext, target: ScaleTarget, data: Datasets): numb
   return out;
 }
 
+/** The slots of a category axis over a derived field, and the start of each day, month or year slot. */
+interface DerivedSlots {
+  values: unknown[];
+  dates: ReadonlyMap<unknown, Date> | null;
+}
+
 // Full category domain for the derived fields of fetched rows (history / statistics): every hour, every weekday
 // from Monday, every local day, month and year the window touches (a rolling 7 d window that does not start at
 // midnight touches 8 days, a rolling 12 months 13 months), with or without data. Fields of `rows` / `values` /
 // literal data are the user's own values.
-function derivedDomain(ctx: CardContext, { key, field }: AxisSample): unknown[] | null {
-  if (!isFetchedDataset(ctx.config.data, key)) return null;
-  if (field === 'hour') return [...Array(24).keys()];
+function derivedSlots(ctx: CardContext, found: AxisSample | null): DerivedSlots | null {
+  if (!found || !isFetchedDataset(ctx.config.data, found.key)) return null;
+  const { field } = found;
+  if (field === 'hour') return { values: [...Array(24).keys()], dates: null };
   if (field === 'weekday') {
     // 2024-01-01 was a Monday: weeks start on Monday.
-    return [...Array(7).keys()].map((i) => ctx.fmt.weekday(new Date(2024, 0, 1 + i, 12)));
+    return { values: [...Array(7).keys()].map((i) => ctx.fmt.weekday(new Date(2024, 0, 1 + i, 12))), dates: null };
   }
   if (field === 'day') return periods(ctx.range, 'day', (d) => ctx.fmt.day(d));
   if (field === 'month') return periods(ctx.range, 'month', (d) => ctx.fmt.month(d));
@@ -248,11 +255,14 @@ function derivedDomain(ctx: CardContext, { key, field }: AxisSample): unknown[] 
   return null;
 }
 
-// A label per local period (day, month, year) the window touches, in order.
-function periods<T>({ start, end }: ChartWindow, unit: 'day' | 'month' | 'year', label: (d: Date) => T): T[] {
-  const out: T[] = [];
-  for (let t = startOfPeriod(unit, start); t < end; t = nextPeriod(unit, t)) out.push(label(new Date(t)));
-  return out;
+// A label per local period (day, month, year) the window touches, in order, with the period's start.
+function periods({ start, end }: ChartWindow, unit: 'day' | 'month' | 'year', label: (d: Date) => unknown): DerivedSlots {
+  const dates = new Map<unknown, Date>();
+  for (let t = startOfPeriod(unit, start); t < end; t = nextPeriod(unit, t)) {
+    const d = new Date(t);
+    dates.set(label(d), d);
+  }
+  return { values: [...dates.keys()], dates };
 }
 
 // `domain: [0, null]` (end from the data) or `["= min - 5", "= max + 5"]` (expressions over the data extent of the
@@ -277,6 +287,7 @@ function axisDomain(
   found: AxisSample | null,
   data: Datasets,
   faceted: boolean,
+  derived: DerivedSlots | null,
 ): readonly unknown[] | undefined {
   let domain: readonly unknown[] | undefined = s.domain;
   const temporal = type === 'time' || type === 'utc';
@@ -287,9 +298,8 @@ function axisDomain(
   }
   if (domain || !found) return domain;
   if (type === 'band' || type === 'point') {
-    const derived = derivedDomain(ctx, found);
     // Values outside the derived slots (should not happen) still get a slot rather than vanishing.
-    if (derived) return [...derived, ...new Set(found.values.filter((v) => !derived.includes(v)))];
+    if (derived) return [...derived.values, ...new Set(found.values.filter((v) => !derived.values.includes(v)))];
     // Numeric categories ascending, not in first-seen order.
     const unique = [...new Set(found.values)];
     return typeof unique[0] === 'number' ? unique.sort((a, b) => Number(a) - Number(b)) : unique;
@@ -331,8 +341,9 @@ function positionScale(
     && !(axis === 'y' && found.name === 'barY') && !(axis === 'x' && found.name === 'barX')));
   const type = scaleType(s.type || (first instanceof Date ? 'time' : categories ? 'band' : 'linear'));
   const factory = scaleFactory(ctx, type, s);
-  const out: ChartPositionScaleOptions = { scale: scaleInput(factory, axisDomain(ctx, s, type, target, found, data, faceted), s.padding) };
-  out.axis = axisOptions(ctx, s, type, axis);
+  const derived = type === 'band' || type === 'point' ? derivedSlots(ctx, found) : null;
+  const out: ChartPositionScaleOptions = { scale: scaleInput(factory, axisDomain(ctx, s, type, target, found, data, faceted, derived), s.padding) };
+  out.axis = axisOptions(ctx, s, type, axis, derived?.dates ?? null);
   if (type === 'linear') out.nice = niceOption(ctx, s, out.axis, axis);
   else if (s.nice !== undefined) out.nice = s.nice;
   if (target.id === 'y' && type === 'linear') out.grid = s.grid ?? true;
@@ -378,8 +389,15 @@ function niceOption(ctx: CardContext, s: ScaleConfig, axis: ChartPositionScaleOp
 }
 
 // Axis presentation: the YAML `axis` with the card's tick options (count, format, y spacing), the label and "= …"
-// tick label options. Time axes label their ticks through the local-time scale (it knows the tick unit).
-function axisOptions(ctx: CardContext, s: ScaleConfig, type: ScaleType, channelName: 'x' | 'y'): ChartPositionScaleOptions['axis'] {
+// tick label options. Time axes label their ticks through the local-time scale (it knows the tick unit); on a
+// category axis over day, month or year slots, a time pattern formats the start of each slot (`MMM`: "Jan").
+function axisOptions(
+  ctx: CardContext,
+  s: ScaleConfig,
+  type: ScaleType,
+  channelName: 'x' | 'y',
+  slotDates: ReadonlyMap<unknown, Date> | null = null,
+): ChartPositionScaleOptions['axis'] {
   if (s.axis === false) return false;
   const a: Record<string, unknown> = typeof s.axis === 'object' && s.axis ? { ...s.axis } : {};
   if (a['ticks'] === false) {
@@ -389,7 +407,7 @@ function axisOptions(ctx: CardContext, s: ScaleConfig, type: ScaleType, channelN
   const yamlTicks = s.axis && typeof s.axis === 'object' && s.axis.ticks ? s.axis.ticks : {};
   const ticks: Record<string, unknown> = { ...yamlTicks };
   if (typeof s.ticks === 'number') ticks['count'] = s.ticks;
-  const format = formatOf(ctx, yamlTicks.format ?? s.format, null);
+  const format = formatOf(ctx, yamlTicks.format ?? s.format, null, slotDates);
   if (format) ticks['format'] = format;
   else delete ticks['format'];
   // Denser y ticks than TanStack's default, so `nice` rounds to a tight domain (see Y_TICK_SPACING).
