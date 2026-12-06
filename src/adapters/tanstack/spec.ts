@@ -1,0 +1,63 @@
+// One chart spec from the card config: its marks, scales, color scale and tooltip. A facet builds one per cell.
+
+import type { ChartColorOptions, ChartFocusMode, ChartGradient } from '@tanstack/charts';
+import { type FocusPreset, markEntry } from '../../domain/config.ts';
+import type { Datasets } from '../../domain/rows.ts';
+import { colorOptions } from './color.ts';
+import type { AnyMark, CardContext, CardTheme } from './context.ts';
+import { buildLayers } from './marks.ts';
+import { buildScales, type PositionScales } from './scales.ts';
+import { SERIES_MARKS } from './series.ts';
+import { type CardTooltip, cardTooltip, type TooltipMarks } from './tooltip.ts';
+
+/** The TanStack spec the card builds (before defineChart). */
+export interface CardSpec {
+  marks: AnyMark[];
+  gradients: ChartGradient[];
+  clip: boolean;
+  theme: CardTheme;
+  scales: PositionScales;
+  guides?: boolean;
+  margin?: CardContext['config']['margin'];
+  color?: ChartColorOptions;
+  focus?: ChartFocusMode;
+  maxFocusDistance?: number;
+  tooltip?: CardTooltip;
+}
+
+export interface BuiltSpec {
+  spec: CardSpec;
+  /** What the card's tooltip describes. */
+  marks: TooltipMarks;
+  /** The focus mode the spec uses (none in facet cells). */
+  focus: FocusPreset | undefined;
+}
+
+/**
+ * The spec over `data`. A facet cell (`faceted`) has no tooltip or focus of its own: the facet chart around the
+ * cells has them.
+ */
+export function buildSpec(ctx: CardContext, data: Datasets, faceted: boolean): BuiltSpec {
+  const c = ctx.config;
+  const layers = buildLayers(ctx, data);
+  const spec: CardSpec = {
+    marks: layers.marks,
+    gradients: layers.gradients,
+    clip: c.clip ?? true,
+    theme: ctx.theme,
+    scales: buildScales(ctx, data, layers.full, faceted),
+    ...(c.guides === false ? { guides: false } : {}),
+    ...(c.margin !== undefined ? { margin: c.margin } : {}),
+  };
+  if (c.color) spec.color = colorOptions(ctx, c.color);
+  // Lines and areas share one tooltip at the hovered time, unless `focus: nearest`.
+  const grouped = !faceted && c.focus !== 'nearest' && (c.marks || []).some((e) => SERIES_MARKS.includes(markEntry(e)?.[0] ?? ''));
+  const focus = faceted ? undefined : c.focus ?? (grouped ? 'group-x' : undefined);
+  const marks: TooltipMarks = { descriptions: layers.descriptions, order: layers.order };
+  if (c.tooltip !== false && !faceted) {
+    if (focus) spec.focus = focus;
+    if (focus === 'group-x') spec.maxFocusDistance = Number.POSITIVE_INFINITY;
+    spec.tooltip = cardTooltip(ctx, marks, { fill: focus === 'group-x' });
+  }
+  return { spec, marks, focus };
+}

@@ -1,0 +1,224 @@
+// `marks:` → TanStack marks. Each entry {markName: options} goes 1:1 to the TanStack function of that name, after
+// the card's own options are applied and removed: rows (`data`, `values`), `curve`, `gradient`, full width / height,
+// automatic series names, `decorative`. "= …" options become channel accessors.
+
+import * as tc from '@tanstack/charts';
+import type { AreaXCurve, ChartCurve, ChartGradient, GroupOptions, StackOptions } from '@tanstack/charts';
+import { d3AreaXCurve } from '@tanstack/charts/d3/area-x';
+import { d3Curve } from '@tanstack/charts/d3/shape';
+import { decorative } from '@tanstack/charts/mark/decorative';
+import {
+  curveBasis, curveCatmullRom, type CurveFactory, curveMonotoneX, curveMonotoneY, curveNatural, curveStep, curveStepAfter,
+  curveStepBefore,
+} from 'd3-shape';
+import {
+  type CurveName, curveName, type GradientConfig, isDatalessMarkName, isMarkName, type LayoutConfig, markEntry,
+  type MarkOptionsConfig, noCurveOption, unknownMark,
+} from '../../domain/config.ts';
+import { dictionary, ownValue } from '../../domain/objects.ts';
+import type { Datasets } from '../../domain/rows.ts';
+import { type AnyMark, type CardContext, channel, type CustomMark } from './context.ts';
+import { datasetMeta, type DatasetMeta, emptyMeta, markDatasetKey, markRows, rowAccessor } from './mark-data.ts';
+import { distinctSeries, SERIES_MARKS, type SeriesNamer, seriesNamers } from './series.ts';
+
+const CURVES: Readonly<Record<CurveName, CurveFactory | undefined>> = {
+  linear: undefined, smooth: curveMonotoneX, monotone: curveMonotoneX, 'monotone-x': curveMonotoneX,
+  'monotone-y': curveMonotoneY, step: curveStepAfter, 'step-after': curveStepAfter, 'step-before': curveStepBefore,
+  'step-middle': curveStep, basis: curveBasis, natural: curveNatural, 'catmull-rom': curveCatmullRom,
+};
+
+// Marks whose TanStack options take a curve, and the adapter their curve type needs (see the mark .d.ts files).
+type MarkCurve = ChartCurve | AreaXCurve;
+const CURVE_MARKS: Readonly<Record<string, (curve: CurveFactory) => MarkCurve>> = dictionary<(curve: CurveFactory) => MarkCurve>({
+  lineY: d3Curve, lineX: d3Curve, areaY: d3Curve, link: d3Curve, ridgelineY: d3Curve, ridgelineX: d3Curve,
+  violinX: d3Curve, areaX: d3AreaXCurve, violinY: d3AreaXCurve,
+});
+
+/** Marks that never join the color scale through `label`. */
+const NO_LABEL_COLOR: readonly string[] = ['ruleX', 'ruleY', 'tickX', 'tickY', 'text', 'frame'];
+/** Card options TanStack does not know: removed before the mark is created. */
+const CARD_OPTIONS: readonly string[] = ['data', 'values', 'curve', 'gradient', 'decorative', 'unit', 'precision', 'label', 'tooltip'];
+
+/** What the tooltip knows about a mark the card built. */
+export interface MarkDescription {
+  name: string;
+  /** The options as written in YAML. */
+  o: MarkOptionsConfig;
+  meta: DatasetMeta;
+  label: MarkOptionsConfig['label'];
+  unit: MarkOptionsConfig['unit'];
+  precision: MarkOptionsConfig['precision'];
+  /** The mark's `tooltip:` option. */
+  tip: MarkOptionsConfig['tooltip'];
+  /** The automatic series name, for series marks without `z`. */
+  seriesName: SeriesNamer | null;
+  /** Its rows have more than one `series`. */
+  several: boolean;
+  rows: readonly unknown[];
+  x: ((d: unknown) => unknown) | null;
+  y: ((d: unknown) => unknown) | null;
+  z: ((d: unknown) => unknown) | null;
+}
+
+export interface Layers {
+  marks: AnyMark[];
+  gradients: ChartGradient[];
+  /** Marks spanning the full width / height use a hidden 0–1 scale on that axis. */
+  full: { x: boolean; y: boolean };
+  descriptions: Record<string, MarkDescription>;
+  /** Mark ids in config order: the order of tooltip lines. */
+  order: string[];
+}
+
+// The loose boundary of the YAML dispatch: options from YAML go to a TanStack function picked by name, so the
+// call cannot use that function's own option types (TanStack checks what it reads).
+type YamlMarkFunction = (rows: readonly unknown[], options: Record<string, unknown>) => AnyMark;
+type DatalessMarkFunction = (options: Record<string, unknown>) => AnyMark;
+const tanstack: Readonly<Record<string, unknown>> = tc;
+
+/** One layer being built: the entry's name, its YAML options and its position in `marks:`. */
+interface Entry {
+  name: string;
+  raw: MarkOptionsConfig;
+  index: number;
+}
+
+/** The marks of the config over `data`, with what the tooltip needs to describe them. */
+export function buildLayers(ctx: CardContext, data: Datasets): Layers {
+  const entries = ctx.config.marks || [];
+  const layers: Layers = { marks: [], gradients: [], full: { x: false, y: false }, descriptions: dictionary(), order: [] };
+  const autoName = seriesNamers(ctx, entries, data);
+  entries.forEach((e, index) => {
+    const [name, raw] = markEntry(e) ?? [];
+    if (!name) return;
+    layers.marks.push(buildMark(ctx, data, layers, autoName, { name, raw: raw || {}, index }));
+  });
+  return layers;
+}
+
+function buildMark(ctx: CardContext, data: Datasets, layers: Layers, autoName: (id: string) => SeriesNamer | null, entry: Entry): AnyMark {
+  const { name, raw, index } = entry;
+  const o: MarkOptionsConfig = { ...raw };
+  const id = o.id || `m${index}`;
+  o.id = id;
+  if (isDatalessMarkName(name)) return (tanstack[name] as DatalessMarkFunction)(markOptions(ctx, o));
+  const registered = ownValue(ctx.customMarks, name);
+  const custom = typeof registered === 'function' ? (registered as CustomMark) : undefined;
+  if (!custom && !isMarkName(name)) throw unknownMark(name);
+  const rows = markRows(ctx, o, data);
+  const key = markDatasetKey(ctx, o);
+  const meta = key ? datasetMeta(ctx, key) : emptyMeta();
+
+  for (const axis of ['x', 'y'] as const) {
+    if (o[axis] === 'full') spanFull(o, axis, layers.full);
+  }
+  const curve = o.curve === undefined ? undefined : curveOption(name, o.curve, Boolean(custom));
+  const seriesName = applySeries(o, name, autoName(id));
+  if (o.gradient && (name === 'areaY' || name === 'areaX')) {
+    layers.gradients.push(applyGradient(o, name, o.gradient, id, ctx.theme.palette[index % ctx.theme.palette.length]));
+  }
+  layers.descriptions[id] = describe(ctx, entry, o, { rows, meta, seriesName });
+  if (!layers.order.includes(id)) layers.order.push(id);
+  const options = markOptions(ctx, o, curve);
+  const mark = custom
+    ? custom(rows, options, { tc, helpers: ctx.helpers, hass: ctx.hass })
+    : (tanstack[name] as YamlMarkFunction)(rows, options);
+  return o.decorative ? decorative(mark) : mark;
+}
+
+// What the tooltip needs: the YAML options, the built channels `o` (after full / series), rows and labels.
+function describe(
+  ctx: CardContext,
+  { name, raw }: Entry,
+  o: MarkOptionsConfig,
+  { rows, meta, seriesName }: Pick<MarkDescription, 'rows' | 'meta' | 'seriesName'>,
+): MarkDescription {
+  return {
+    name, o: raw, meta, label: o.label, unit: o.unit, precision: o.precision, tip: o.tooltip, seriesName,
+    several: distinctSeries(rows).length > 1,
+    rows, x: rowAccessor(ctx, o.x), y: rowAccessor(ctx, o.y), z: o.z === undefined ? null : rowAccessor(ctx, o.z),
+  };
+}
+
+// `x: full` / `y: full`: a rect or band across the whole plot, on a hidden 0–1 scale.
+function spanFull(o: MarkOptionsConfig, axis: 'x' | 'y', full: Layers['full']): void {
+  delete o[axis];
+  o[`${axis}1`] = () => 0;
+  o[`${axis}2`] = () => 1;
+  o[`${axis}Scale`] = `_full_${axis}`;
+  full[axis] = true;
+}
+
+// `curve:` → the TanStack curve of the mark (undefined for linear). Custom marks get the line adapter.
+function curveOption(name: string, curve: unknown, custom: boolean): MarkCurve | undefined {
+  const adapter = custom ? d3Curve : ownValue(CURVE_MARKS, name);
+  if (!adapter) throw noCurveOption(name, Object.keys(CURVE_MARKS));
+  // A non-string curve can only come from JS (a config built by code): taken to be a d3 curve factory.
+  const factory = typeof curve === 'string' ? CURVES[curveName(curve)] : (curve as CurveFactory);
+  return factory ? adapter(factory) : undefined;
+}
+
+// Automatic `z` (see series.ts) for series marks without one; for other marks a `label` without a color channel
+// puts the mark in the color scale (and legend) under that label. Returns the automatic namer, if any.
+function applySeries(o: MarkOptionsConfig, name: string, namer: SeriesNamer | null): SeriesNamer | null {
+  if (SERIES_MARKS.includes(name) && o.z === undefined) {
+    if (namer) o.z = namer;
+    return namer;
+  }
+  if (o.label !== undefined && o.z === undefined && o.color === undefined && !NO_LABEL_COLOR.includes(name)) {
+    const label = o.label;
+    o.z = () => label;
+  }
+  return null;
+}
+
+// `gradient:` on an area: a gradient in its fill (or stroke, or palette) color, fading towards the baseline.
+function applyGradient(
+  o: MarkOptionsConfig,
+  name: 'areaY' | 'areaX',
+  g: GradientConfig,
+  id: string,
+  paletteColor: string | undefined,
+): ChartGradient {
+  const [from, to] = gradientOpacities(g);
+  // As text: an empty palette has no color, and TanStack writes the stop color as an attribute.
+  const color = String((typeof o.fill === 'string' && !o.fill.startsWith('url(') && o.fill) || o.stroke || paletteColor);
+  const gid = `g_${id}`;
+  const stops = [{ offset: 0, color, opacity: to }, { offset: 1, color, opacity: from }];
+  o.fill = `url(#${gid})`;
+  o.fillOpacity = 1;
+  return name === 'areaY' ? { id: gid, y1: 1, y2: 0, stops } : { id: gid, x1: 0, x2: 1, stops };
+}
+
+const isList = (v: unknown): v is readonly unknown[] => Array.isArray(v);
+
+// [from, to]: a pair, {from, to}, or the defaults (true).
+function gradientOpacities(g: GradientConfig): readonly [from: number | undefined, to: number | undefined] {
+  if (isList(g)) return [g[0], g[1]];
+  if (typeof g === 'object') return [g.from ?? 0.45, g.to ?? 0.02];
+  return [0.45, 0.02];
+}
+
+// `layout: group` / `{group: {padding: 0.2}}` / `{stack: {…}}` → TanStack group() / stack(); the options as
+// written in YAML.
+function layout(v: LayoutConfig | undefined): unknown {
+  if (v === 'group') return tc.group();
+  if (v === 'stack') return tc.stack();
+  if (v && typeof v === 'object' && !Array.isArray(v)) {
+    const [name, options] = Object.entries(v)[0] ?? [];
+    if (name === 'group') return tc.group((options || {}) as GroupOptions);
+    if (name === 'stack') return tc.stack((options || {}) as StackOptions);
+  }
+  return v;
+}
+
+/** Options for TanStack: without the card's own options, with "=" channels turned into accessors. */
+export function markOptions(ctx: CardContext, o: MarkOptionsConfig, curve?: unknown): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(o)) {
+    if (CARD_OPTIONS.includes(k)) continue;
+    out[k] = k === 'layout' ? layout(v as LayoutConfig | undefined) : channel(ctx, v);
+  }
+  if (curve) out['curve'] = curve;
+  return out;
+}

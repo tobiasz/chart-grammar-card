@@ -3,7 +3,8 @@
   // erasable syntax and explicit .ts import extensions; esbuild bundles them (see build.mjs).
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["ES2022", "DOM"],
+    // ES2023.Intl only for NumberFormat's signDisplay "negative", which format.ts feature-tests at runtime.
+    "lib": ["ES2022", "ES2023.Intl", "DOM"],
     "module": "ESNext",
     "moduleResolution": "bundler",
     "types": [],
