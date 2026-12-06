@@ -23,9 +23,17 @@ export interface FakeEntityState {
   context: { id: string };
 }
 
+/** A running weather/subscribe_forecast subscription. */
+export interface FakeSubscription {
+  message: Record<string, unknown>;
+  callback(event: { type: string; forecast: Record<string, unknown>[] }): void;
+}
+
 export interface FakeHass {
-  /** Every websocket message so far. */
+  /** Every websocket message so far (subscriptions too). */
   calls: Record<string, unknown>[];
+  /** Forecast subscriptions not ended yet. */
+  subscriptions: FakeSubscription[];
   locale: { language: string };
   language: string;
   themes: { theme: string; darkMode: boolean };
@@ -33,6 +41,10 @@ export interface FakeHass {
   callWS(msg: { type: 'history/history_during_period' } & Record<string, unknown>): Promise<FakeHistory>;
   callWS(msg: { type: 'recorder/statistics_during_period' } & Record<string, unknown>): Promise<FakeStatistics>;
   callWS(msg: Readonly<Record<string, unknown>>): Promise<unknown>;
+  connection: {
+    /** weather/subscribe_forecast: the forecast right after subscribing; rejects for unknown entities and types. */
+    subscribeMessage(callback: (event: unknown) => void, message: Readonly<Record<string, unknown>>, options?: { resubscribe?: boolean }): Promise<() => Promise<void>>;
+  };
 }
 
 /** A deterministic fake Home Assistant: `now` fixes the clock (ms or a function), default Date.now. */

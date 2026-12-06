@@ -1,0 +1,20 @@
+# How warm the bedroom was over the last 30 days, in hours per temperature bin. `histogram` derives from
+# `bedroom` (`from:`): a binX step counts its hourly rows into about 20 bins, and each bar spans its bin (x1–x2).
+type: custom:chart-grammar-card
+name: Bedroom, 30 days
+icon: mdi:chart-histogram
+span: 30d
+data:
+  bedroom: {history: sensor.bedroom_temperature, resample: 1h}
+  histogram:
+    from: bedroom
+    pipeline:
+      - binX: {value: v, thresholds: 20, outputs: {count: {reduce: count}}}
+    names: {count: time}
+    unit: h
+marks:
+  - rect: {data: histogram, x1: x1, x2: x2, y1: '= 0', y2: count, fill: '#a78bfa', inset: 1, precision: 0}
+scales:
+  x: {format: {unit: '°C', precision: 1}}
+tooltip:
+  title: "= fmt(points[0].datum.x1, 1) + '–' + fmt(points[0].datum.x2, 1) + ' °C'"

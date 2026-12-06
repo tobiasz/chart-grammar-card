@@ -1,0 +1,23 @@
+# Solar power today: the forecast of a Solcast-style sensor against what the panels produced. The sensor keeps
+# the forecast in its attributes (`detailedForecast`: half-hourly {period_start, pv_estimate, pv_estimate10,
+# pv_estimate90} in kW); the keys `fields:` does not map are copied, so the band reads the 10–90 % estimates.
+type: custom:chart-grammar-card
+name: Solar, forecast vs actual
+icon: mdi:solar-power-variant
+span: {length: 24h, start: day}
+header:
+  - {entity: sensor.solar_power, name: now, unit: kW, precision: 2, transform: v / 1000}
+  - {entity: sensor.solar_forecast_today, name: forecast today, precision: 1}
+data:
+  forecast:
+    list: sensor.solar_forecast_today
+    attribute: detailedForecast
+    fields: {t: period_start, v: pv_estimate}
+  actual: {history: sensor.solar_power, transform: v / 1000, resample: 30min}
+marks:
+  - areaY: {data: forecast, x: t, y1: pv_estimate10, y2: pv_estimate90, curve: step, fill: '#94a3b8', fillOpacity: 0.18, decorative: true}
+  - lineY: {data: forecast, x: t, y: v, curve: step, strokeDasharray: '4 4', label: forecast, unit: kW, precision: 2}
+  - lineY: {data: actual, x: t, y: v, curve: step, strokeWidth: 2, label: actual, unit: kW, precision: 2}
+color: {domain: [actual, forecast], range: ['#fbbf24', '#94a3b8'], legend: true}
+scales:
+  y: {domain: [0, null], format: {unit: kW, precision: 1}}

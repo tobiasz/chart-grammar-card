@@ -1,0 +1,26 @@
+# House energy used so far today against yesterday at the same time: 5-minute statistics (`change`) of the energy
+# meter, summed up by a `cumulative` pipeline step; yesterday is the same dataset with `offset: -1d`.
+type: custom:chart-grammar-card
+name: Energy today vs yesterday
+icon: mdi:lightning-bolt
+span: {length: 24h, start: day}
+data:
+  today:
+    statistics: sensor.house_energy
+    period: 5minute
+    stat: change
+    pipeline:
+      - cumulative: {outputs: {total: {value: v, reduce: sum}}}
+  yesterday:
+    statistics: sensor.house_energy
+    period: 5minute
+    stat: change
+    offset: -1d
+    pipeline:
+      - cumulative: {outputs: {total: {value: v, reduce: sum}}}
+marks:
+  - lineY: {data: yesterday, x: t, y: total, strokeDasharray: '4 4', label: yesterday, unit: kWh, precision: 1}
+  - lineY: {data: today, x: t, y: total, strokeWidth: 2.5, label: today, unit: kWh, precision: 1}
+color: {domain: [today, yesterday], range: ['#a78bfa', '#94a3b8'], legend: true}
+scales:
+  y: {domain: [0, null], format: {unit: kWh, precision: 0}}

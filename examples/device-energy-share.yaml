@@ -1,0 +1,23 @@
+# Which device used how much of each day's energy, over the last two weeks: daily statistics (`change`) of
+# several energy meters, normalized per day (TanStack's normalize with `by: date`) and stacked to 100 %.
+type: custom:chart-grammar-card
+name: Energy share by device
+icon: mdi:chart-bar-stacked
+span: {length: 14d, end: day}
+data:
+  devices:
+    statistics: [sensor.heat_pump_energy, sensor.washer_energy, sensor.dishwasher_energy, sensor.oven_energy]
+    period: day
+    stat: change
+    names:
+      sensor.heat_pump_energy: heat pump
+      sensor.washer_energy: washer
+      sensor.dishwasher_energy: dishwasher
+      sensor.oven_energy: oven
+    pipeline:
+      - normalize: {value: v, by: date, as: share}
+marks:
+  - barY: {data: devices, x: day, y: share, z: series, inset: 1, tooltip: "= d.series + ': ' + fmt(d.share * 100, 0) + ' %'"}
+color: {domain: [heat pump, washer, dishwasher, oven], range: ['#f97316', '#60a5fa', '#34d399', '#f472b6'], legend: true}
+scales:
+  y: {domain: [0, 1], format: "= fmt(v * 100, 0) + ' %'"}

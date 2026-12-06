@@ -100,6 +100,48 @@ describe('demo page', () => {
 });
 
 describe('fake hass', () => {
+  it('keeps lists in attributes as integrations do: Nordpool-style, a map, local times without offset, Solcast-style', () => {
+    // Local times: 14:45 and 9:00 on 2026-12-06 in the zone the test runs in.
+    const day = new Date(2026, 11, 6);
+    const hass = createFakeHass({ now: day.getTime() + 14.75 * 36e5 });
+    const price = hass.states['sensor.electricity_price']?.attributes ?? {};
+    const today = price['raw_today'] as { start: string; end: string; value: number }[];
+    assert.equal(today.length, 24);
+    assert.equal(Date.parse(today[0]?.start ?? ''), day.getTime());
+    assert.match(today[0]?.start ?? '', /^2026-12-06T00:00:00[+-]\d\d:\d\d$/);
+    assert.equal((price['raw_tomorrow'] as unknown[]).length, 24, 'published by 14:45');
+    const morning = createFakeHass({ now: day.getTime() + 9 * 36e5 }).states['sensor.electricity_price']?.attributes ?? {};
+    assert.deepEqual(morning['raw_tomorrow'], [], 'not yet at 9:00');
+    const map = hass.states['sensor.spot_price']?.attributes['prices'] as Record<string, number>;
+    assert.equal(Object.keys(map).length, 48);
+    const tariff = hass.states['sensor.dynamic_tariff']?.attributes['prices'] as { dtime: string; price: number }[];
+    assert.deepEqual(Object.keys(tariff[0] ?? {}), ['dtime', 'price']);
+    assert.equal(tariff[0]?.dtime, '2026-12-06 00:15:00');
+    const pv = hass.states['sensor.solar_forecast_today']?.attributes['detailedForecast'] as Record<string, unknown>[];
+    assert.equal(pv.length, 48);
+    assert.deepEqual(Object.keys(pv[0] ?? {}), ['period_start', 'pv_estimate', 'pv_estimate10', 'pv_estimate90']);
+  });
+
+  it('sends forecasts right after subscribing, rejects unsupported types, and ends subscriptions', async () => {
+    const hass = createFakeHass({ now: NOW });
+    const events: unknown[] = [];
+    const subscribe = (type: string) => hass.connection.subscribeMessage((e) => events.push(e), { type: 'weather/subscribe_forecast', entity_id: 'weather.home', forecast_type: type });
+    const stop = await subscribe('hourly');
+    await subscribe('daily');
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    const [hourly, daily] = events as { type: string; forecast: Record<string, unknown>[] }[];
+    assert.equal(hourly?.type, 'hourly');
+    assert.equal(hourly?.forecast.length, 48);
+    assert.equal(Date.parse(String(hourly?.forecast[0]?.['datetime'])), Math.floor(NOW / 36e5) * 36e5);
+    assert.match(String(hourly?.forecast[0]?.['datetime']), /\+00:00$/);
+    assert.equal(daily?.forecast.length, 7);
+    assert.ok(daily?.forecast.every((d) => Number(d['templow']) <= Number(d['temperature'])));
+    await assert.rejects(subscribe('twice_daily'), { code: 'not_supported' });
+    assert.equal(hass.subscriptions.length, 2);
+    await stop();
+    assert.equal(hass.subscriptions.length, 1);
+  });
+
   it('is deterministic', async () => {
     const msg = {
       type: 'history/history_during_period',

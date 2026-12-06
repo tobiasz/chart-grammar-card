@@ -1,0 +1,26 @@
+# A typical day of house power over the last two weeks: the hourly means grouped by hour of day (TanStack's
+# groupBy on a dataset derived from `power`). The line is each hour's mean, the band its lowest and highest.
+type: custom:chart-grammar-card
+name: House power, typical day
+icon: mdi:home-lightning-bolt
+span: {length: 14d, end: day}
+data:
+  power: {history: sensor.house_power, resample: 1h, transform: v / 1000}
+  typical:
+    from: power
+    pipeline:
+      - groupBy:
+          by: hour
+          outputs:
+            mean: {value: v, reduce: mean}
+            low: {value: v, reduce: min}
+            high: {value: v, reduce: max}
+    unit: kW
+marks:
+  - areaY: {data: typical, x: hour, y1: low, y2: high, curve: smooth, fill: '#60a5fa', fillOpacity: 0.18, decorative: true}
+  - lineY: {data: typical, x: hour, y: mean, curve: smooth, stroke: '#60a5fa', strokeWidth: 2.5, label: mean, precision: 2}
+scales:
+  x: {domain: [0, 23], nice: false, ticks: 8, format: "= v + ':00'"}
+  y: {domain: [0, null]}
+tooltip:
+  title: "= x + ':00–' + (x + 1) + ':00'"

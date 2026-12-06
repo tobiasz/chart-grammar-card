@@ -1,0 +1,17 @@
+# Today and tomorrow from a weather entity's forecasts (Home Assistant's weather/subscribe_forecast, no history):
+# each day's low–high band from the daily forecast (`templow`–`temperature`), the hourly temperature inside it,
+# and now. Hourly forecasts have no `templow`, so the band comes from the daily one; its items start at local
+# midnight here (`curve: step` holds each day's band until the next).
+type: custom:chart-grammar-card
+name: Forecast
+icon: mdi:weather-partly-cloudy
+span: {length: 48h, start: day}
+header:
+  - {entity: weather.home, attribute: temperature, name: now, unit: '°C', precision: 1}
+data:
+  days: {forecast: weather.home, type: daily}
+  hours: {forecast: weather.home, type: hourly, fields: {v: temperature}}
+marks:
+  - areaY: {data: days, x: t, y1: templow, y2: temperature, curve: step, fill: '#fb923c', fillOpacity: 0.15, decorative: true}
+  - lineY: {data: hours, x: t, y: v, stroke: '#fb923c', strokeWidth: 2, curve: smooth, label: temperature, unit: '°C'}
+  - ruleX: {values: "= [new Date(range.now)]", stroke: '#94a3b8', strokeDasharray: '4 4', decorative: true}

@@ -1,0 +1,16 @@
+# Outdoor temperature over a week with its 24-hour rolling average: a `pipeline` step on the dataset
+# (TanStack's rollingWindow). `size: 24h` counts rows at the dataset's resample step: 24 hourly rows.
+type: custom:chart-grammar-card
+name: Outdoor, 7 days
+icon: mdi:thermometer
+span: 7d
+data:
+  outdoor:
+    history: sensor.outdoor_temperature
+    resample: 1h
+    pipeline:
+      - rollingWindow: {size: 24h, outputs: {avg24: {value: v, reduce: mean}}}
+marks:
+  - lineY: {data: outdoor, x: t, y: v, label: hourly, unit: '°C'}
+  - lineY: {data: outdoor, x: t, y: avg24, strokeWidth: 2.5, curve: smooth, label: 24 h average, unit: '°C'}
+color: {domain: [hourly, 24 h average], range: ['#93c5fd', '#2563eb'], legend: true}

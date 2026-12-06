@@ -1,0 +1,28 @@
+# Hourly electricity prices for today and tomorrow from a Nordpool-style sensor, which keeps them in its
+# attributes: `raw_today` and `raw_tomorrow`, lists of {start, end, value} (tomorrow's appear in the afternoon).
+# The window reaches into tomorrow; each bar sits on its hour (x is the middle of start–end) and is colored by
+# price; the dashed line is now.
+type: custom:chart-grammar-card
+name: Electricity price
+icon: mdi:currency-eur
+span: {length: 48h, start: day}
+header:
+  - {entity: sensor.electricity_price, name: now, precision: 3}
+data:
+  price:
+    list: sensor.electricity_price
+    attribute: [raw_today, raw_tomorrow]
+    fields: {t: start, end: end, v: value}
+marks:
+  - barY:
+      data: price
+      x: "= new Date((+d.t + +d.end) / 2)"
+      y: v
+      fill: "= d.v >= 0.2 ? '#f87171' : d.v >= 0.12 ? '#fbbf24' : '#34d399'"
+      inset: 0.5
+      label: price
+      unit: EUR/kWh
+      precision: 3
+  - ruleX: {values: "= [new Date(range.now)]", stroke: '#94a3b8', strokeDasharray: '4 4', decorative: true}
+scales:
+  y: {domain: [0, null], format: {precision: 2}}

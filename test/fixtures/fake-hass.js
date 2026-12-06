@@ -4,12 +4,19 @@
 //   const hass = createFakeHass();                                             // follows Date.now() (demo)
 //
 // No randomness: every value is a formula of the time (local hour of day, slow hash-based "weather" noise), so
-// the same clock gives the same data. `callWS` answers the two messages the card sends:
+// the same clock gives the same data, the future (forecasts, tomorrow's prices) too. `callWS` answers the two
+// messages the card sends:
 //   history/history_during_period      compressed format {entity: [{s, lu (seconds), a?}]}, the state at
 //                                      start_time first, `a` only when no_attributes is false
 //   recorder/statistics_during_period  {entity: [{start, end (ms), mean/min/max or sum/state/change}]} for
 //                                      5minute | hour | day | week | month, only the requested types
-// Every websocket message is recorded in `hass.calls`.
+// and `connection.subscribeMessage` the forecast subscription:
+//   weather/subscribe_forecast         {type, forecast: [...]} right after subscribing (hourly and daily; twice_daily
+//                                      is not supported, as with many weather integrations)
+// Lists in attributes, as integrations keep them: a Nordpool-style price sensor (raw_today / raw_tomorrow of
+// {start, end, value}, tomorrow from 13:00), a price map {"<ISO time>": value}, a tariff with local times without
+// offset ({dtime: "2026-12-06 00:15:00", price}) and Solcast-style PV forecasts (detailedForecast).
+// Every websocket message is recorded in `hass.calls`; running forecast subscriptions in `hass.subscriptions`.
 
 const MIN = 6e4;
 const H = 36e5;
@@ -94,13 +101,17 @@ const humidity = (t) => {
 };
 
 // Solar: a bell curve over the day, scaled by the day's weather and passing clouds (W).
-const solar = (t) => {
+const sunBell = (t) => {
   const h = hourOf(t);
   const rise = 6.8;
   const set = 17.2;
-  if (h <= rise || h >= set) return 0;
-  const bell = Math.sin((Math.PI * (h - rise)) / (set - rise)) ** 2;
-  const clear = 0.35 + 0.65 * smooth(51, t, 1.4 * D);
+  return h <= rise || h >= set ? 0 : Math.sin((Math.PI * (h - rise)) / (set - rise)) ** 2;
+};
+const clearSky = (t) => 0.35 + 0.65 * smooth(51, t, 1.4 * D);
+const solar = (t) => {
+  const bell = sunBell(t);
+  if (!bell) return 0;
+  const clear = clearSky(t);
   const clouds = 1 - (1 - clear) * 0.8 * smooth(52, t, 25 * MIN);
   return Math.round(4800 * bell * clear * clouds);
 };
@@ -123,6 +134,132 @@ const house = (t) => {
   return Math.round(w);
 };
 
+// Devices with their own energy meters (W): a heat pump that works harder in the cold, a washer on some days, a
+// dishwasher every evening, an oven before dinner on most days.
+const localDay = (t) => {
+  const d = new Date(t);
+  return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / D);
+};
+const heatPump = (t) => Math.round(Math.max(0, 15 - outdoor(t)) * 24 * (0.8 + 0.4 * smooth(91, t, 3 * H)));
+const washer = (t) => {
+  const h = hourOf(t);
+  if (hash(92, localDay(t)) >= 0.5 || h < 10 || h >= 11.5) return 1;
+  return h < 10.35 ? 2000 : 250;
+};
+const dishwasher = (t) => {
+  const h = hourOf(t);
+  if (h >= 20.5 && h < 20.9) return 1800;
+  if (h >= 20.9 && h < 21.6) return 100;
+  return h >= 21.6 && h < 21.9 ? 1800 : 0.5;
+};
+const oven = (t) => {
+  const h = hourOf(t);
+  return hash(93, localDay(t)) < 0.6 && h >= 17.5 && h < 18.4 ? 2200 : 0;
+};
+
+// --- Lists in attributes and forecasts --------------------------------------------------------------------------
+
+const pad = (n) => String(Math.trunc(Math.abs(n))).padStart(2, '0');
+const localDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const localClock = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+/** Local time with the zone's offset, as most integrations write it: "2026-12-06T10:00:00+01:00". */
+function isoLocal(t) {
+  const d = new Date(t);
+  const offset = -d.getTimezoneOffset();
+  return `${localDate(d)}T${localClock(d)}${offset < 0 ? '-' : '+'}${pad(offset / 60)}:${pad(offset % 60)}`;
+}
+/** Local time without offset, as some providers write it: "2026-12-06 00:15:00". */
+const naiveLocal = (t) => `${localDate(new Date(t))} ${localClock(new Date(t))}`;
+/** UTC as Home Assistant writes forecast times: "2026-12-06T13:00:00+00:00". */
+const isoUtc = (t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, '+00:00');
+/** Local midnight of the day containing t, `days` later. */
+function midnight(t, days = 0) {
+  const d = new Date(t);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days).getTime();
+}
+/** The instants of a local day, every `step` ms (a day of 23, 24 or 25 hours). */
+function dayTimes(day, step) {
+  const out = [];
+  for (let t = day; t < midnight(day, 1); t += step) out.push(t);
+  return out;
+}
+
+// Electricity price (EUR/kWh) per hour: cheap at night and at midday, expensive in the morning and evening.
+const price = (t) => {
+  const h = hourOf(t);
+  return round(0.08 + 0.08 * bump(h, 6.5, 9) + 0.14 * bump(h, 16.5, 21) - 0.03 * bump(h, 11, 15)
+    + 0.05 * smooth(71, t, 1.1 * D) + 0.015 * hash(72, Math.floor(t / H)), 3);
+};
+// Day-ahead prices are published in the afternoon: tomorrow's list is there from 13:00.
+const published = (t) => hourOf(t) >= 13;
+const nordpool = (t) => {
+  const items = (day) => dayTimes(day, H).map((s) => ({ start: isoLocal(s), end: isoLocal(s + H), value: price(s) }));
+  const tomorrow = published(t) ? items(midnight(t, 1)) : [];
+  return { raw_today: items(midnight(t)), raw_tomorrow: tomorrow, tomorrow_valid: tomorrow.length > 0, today: dayTimes(midnight(t), H).map(price) };
+};
+// The same prices as a map {"<ISO time>": EUR/MWh}.
+const priceMap = (t) => {
+  const hours = [...dayTimes(midnight(t), H), ...(published(t) ? dayTimes(midnight(t, 1), H) : [])];
+  return { prices: Object.fromEntries(hours.map((s) => [isoLocal(s), Math.round(price(s) * 1000)])) };
+};
+// A 15-minute tariff (PLN/MWh) whose items carry the local end of their quarter hour, without offset.
+const tariff = (t) => {
+  const quarters = [...dayTimes(midnight(t), 15 * MIN), ...(published(t) ? dayTimes(midnight(t, 1), 15 * MIN) : [])];
+  return { prices: quarters.map((s) => ({ dtime: naiveLocal(s + 15 * MIN), price: round(price(s) * 4250 + 40 * (smooth(73, s, 40 * MIN) - 0.5), 2) })) };
+};
+
+// Solcast-style PV forecast (kW) per half hour of a day, with its 10 % and 90 % estimates.
+const pvEstimate = (t) => round(4.8 * sunBell(t) * (0.15 + 0.85 * clearSky(t)), 4);
+const solcast = (dayOffset) => (t) => {
+  const items = dayTimes(midnight(t, dayOffset), 30 * MIN).map((s) => {
+    const p = pvEstimate(s + 15 * MIN);
+    return { period_start: isoLocal(s), pv_estimate: p, pv_estimate10: round(p * 0.55, 4), pv_estimate90: round(Math.min(4.8 * sunBell(s + 15 * MIN), p * 1.3), 4) };
+  });
+  return { detailedForecast: items };
+};
+const solcastTotal = (dayOffset) => (t) => round(dayTimes(midnight(t, dayOffset), 30 * MIN).reduce((sum, s) => sum + pvEstimate(s + 15 * MIN) / 2, 0), 2);
+
+// Weather: clouds and showers from slow noise, the outdoor temperature from above.
+const precipitation = (t) => Math.max(0, round((smooth(82, t, 5 * H) - 0.62) * 4, 1));
+const cloudiness = (t) => smooth(81, t, 9 * H);
+function condition(t) {
+  if (precipitation(t) > 0) return outdoor(t) < 1 ? 'snowy' : 'rainy';
+  if (cloudiness(t) > 0.6) return 'cloudy';
+  if (cloudiness(t) > 0.35) return 'partlycloudy';
+  return sunBell(t) > 0 ? 'sunny' : 'clear-night';
+}
+const weatherAt = (t) => ({
+  condition: condition(t),
+  temperature: outdoor(t),
+  precipitation: precipitation(t),
+  precipitation_probability: Math.round(100 * Math.min(1, smooth(82, t, 5 * H) * 1.2)),
+  humidity: Math.round(70 + 25 * smooth(83, t, 6 * H)),
+  wind_speed: round(4 + 18 * smooth(84, t, 7 * H), 1),
+  wind_bearing: Math.round(360 * smooth(85, t, 30 * H)),
+  cloud_coverage: Math.round(100 * cloudiness(t)),
+});
+// Forecasts from the current hour (hourly, 48 items) or from today's local midnight (daily, 7 items).
+const FORECASTS = {
+  hourly: (now) => Array.from({ length: 48 }, (_, i) => {
+    const t = Math.floor(now / H) * H + i * H;
+    return { datetime: isoUtc(t), ...weatherAt(t) };
+  }),
+  daily: (now) => Array.from({ length: 7 }, (_, i) => {
+    const day = midnight(now, i);
+    const hours = dayTimes(day, H);
+    const temperatures = hours.map(outdoor);
+    return {
+      datetime: isoUtc(day),
+      condition: condition(day + 12 * H),
+      temperature: Math.max(...temperatures),
+      templow: Math.min(...temperatures),
+      precipitation: round(hours.reduce((sum, h) => sum + precipitation(h), 0), 1),
+      precipitation_probability: weatherAt(day + 12 * H).precipitation_probability,
+      wind_speed: weatherAt(day + 12 * H).wind_speed,
+    };
+  }),
+};
+
 // --- Entities -------------------------------------------------------------------------------------------------
 
 const POWER_STEP = 2 * MIN;
@@ -134,6 +271,10 @@ const ENERGY = {
   'sensor.solar_energy': { name: 'Solar energy', power: solar, meter: 6581.2, base: 3302.7 },
   'sensor.grid_import_energy': { name: 'Grid import', power: (t) => Math.max(0, house(t) - solar(t)), meter: 14410.9, base: 7406.1 },
   'sensor.grid_export_energy': { name: 'Grid export', power: (t) => Math.max(0, solar(t) - house(t)), meter: 2757.5, base: 1588.3 },
+  'sensor.heat_pump_energy': { name: 'Heat pump energy', power: heatPump, meter: 9876.5, base: 5120.2 },
+  'sensor.washer_energy': { name: 'Washer energy', power: washer, meter: 412.3, base: 220.1 },
+  'sensor.dishwasher_energy': { name: 'Dishwasher energy', power: dishwasher, meter: 655.8, base: 310.4 },
+  'sensor.oven_energy': { name: 'Oven energy', power: oven, meter: 534.2, base: 287.9 },
 };
 
 function entities() {
@@ -155,6 +296,31 @@ function entities() {
     },
     'input_number.humidity_goal_min': { step: H, value: () => 45, attributes: { friendly_name: 'Humidity goal from', unit_of_measurement: '%', min: 30, max: 70, step: 1 } },
     'input_number.humidity_goal_max': { step: H, value: () => 55, attributes: { friendly_name: 'Humidity goal to', unit_of_measurement: '%', min: 30, max: 70, step: 1 } },
+    'sensor.electricity_price': {
+      step: H, value: price, dynamicAttributes: nordpool,
+      attributes: { friendly_name: 'Electricity price', unit_of_measurement: 'EUR/kWh', currency: 'EUR', state_class: 'measurement' },
+    },
+    'sensor.spot_price': { step: H, value: (t) => Math.round(price(t) * 1000), dynamicAttributes: priceMap, attributes: { friendly_name: 'Spot price', unit_of_measurement: 'EUR/MWh' } },
+    'sensor.dynamic_tariff': {
+      step: 15 * MIN, value: (t) => round(price(t) * 4250, 2), dynamicAttributes: tariff,
+      attributes: { friendly_name: 'Dynamic tariff', unit_of_measurement: 'PLN/MWh' },
+    },
+    'sensor.solar_forecast_today': {
+      step: H, value: solcastTotal(0), dynamicAttributes: solcast(0),
+      attributes: { friendly_name: 'Solar forecast today', unit_of_measurement: 'kWh', device_class: 'energy' },
+    },
+    'sensor.solar_forecast_tomorrow': {
+      step: H, value: solcastTotal(1), dynamicAttributes: solcast(1),
+      attributes: { friendly_name: 'Solar forecast tomorrow', unit_of_measurement: 'kWh', device_class: 'energy' },
+    },
+    'weather.home': {
+      step: H, value: condition, forecast: FORECASTS,
+      dynamicAttributes: (t) => {
+        const { temperature, humidity, wind_speed, wind_bearing, cloud_coverage } = weatherAt(t);
+        return { temperature, humidity, wind_speed, wind_bearing, cloud_coverage };
+      },
+      attributes: { friendly_name: 'Home', temperature_unit: '°C', wind_speed_unit: 'km/h', precipitation_unit: 'mm', supported_features: 3 },
+    },
   };
   for (const [id, e] of Object.entries(ENERGY)) {
     out[id] = {
@@ -328,8 +494,10 @@ export function createFakeHass({ now = () => Date.now(), language = 'en' } = {})
   }
 
   const calls = [];
+  const subscriptions = [];
   const hass = {
     calls,
+    subscriptions,
     locale: { language },
     language,
     themes: { theme: 'default', darkMode: false },
@@ -339,6 +507,26 @@ export function createFakeHass({ now = () => Date.now(), language = 'en' } = {})
       if (msg.type === 'history/history_during_period') return history(msg);
       if (msg.type === 'recorder/statistics_during_period') return statistics(msg);
       throw new Error(`fake hass: unsupported message "${msg.type}"`);
+    },
+    connection: {
+      async subscribeMessage(callback, msg) {
+        calls.push(msg);
+        if (msg.type !== 'weather/subscribe_forecast') throw new Error(`fake hass: unsupported subscription "${msg.type}"`);
+        const forecasts = all[msg.entity_id]?.forecast;
+        if (!forecasts) throw { code: 'invalid_entity_id', message: `Weather entity not found: ${msg.entity_id}` };
+        const make = forecasts[msg.forecast_type];
+        if (!make) throw { code: 'not_supported', message: `Weather entity does not support '${msg.forecast_type}' forecast` };
+        const subscription = { message: msg, callback };
+        subscriptions.push(subscription);
+        // Like Home Assistant: the current forecast right after the subscription is accepted.
+        setTimeout(() => {
+          if (subscriptions.includes(subscription)) callback({ type: msg.forecast_type, forecast: make(clock()) });
+        }, 0);
+        return async () => {
+          const i = subscriptions.indexOf(subscription);
+          if (i >= 0) subscriptions.splice(i, 1);
+        };
+      },
     },
   };
   const t0 = clock();

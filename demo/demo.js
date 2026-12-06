@@ -19,6 +19,14 @@ const EXAMPLES = [
   'house-power-sparkline.yaml',
   'energy-heatmap.yaml',
   'humidifier-runtime-definition.yaml',
+  'electricity-price.yaml',
+  'weather-forecast.yaml',
+  'pv-forecast-vs-actual.yaml',
+  'outdoor-rolling-average.yaml',
+  'energy-cumulative.yaml',
+  'bedroom-temperature-distribution.yaml',
+  'typical-day.yaml',
+  'device-energy-share.yaml',
 ];
 
 // Minimal stand-ins for the Home Assistant elements the card uses.
