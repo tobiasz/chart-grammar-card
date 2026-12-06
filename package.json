@@ -5,6 +5,7 @@
   "scripts": {
     "build": "node build.mjs",
     "dev": "node build.mjs --dev",
+    "typecheck": "tsc -p . && tsc -p test",
     "test": "TZ=Europe/Warsaw node --test \"test/*.test.js\" && TZ=America/New_York node --test \"test/*.test.js\" && TZ=Asia/Kolkata node --test \"test/*.test.js\""
   },
   "license": "MIT",
@@ -16,6 +17,8 @@
   },
   "private": true,
   "devDependencies": {
-    "js-yaml": "^5.5.0"
+    "@types/node": "^24.19.4",
+    "js-yaml": "^5.5.0",
+    "typescript": "^7.0.2"
   }
 }

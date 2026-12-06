@@ -13,7 +13,7 @@
 import * as tc from '@tanstack/charts';
 import { fetchData } from './data.js';
 import { createFormatter } from './format.js';
-import { CARD_DESCRIPTION, CARD_TAG, CARD_TITLE, CSS_PREFIX, GLOBAL_NAME, VERSION } from './names.js';
+import { CARD_DESCRIPTION, CARD_TAG, CARD_TITLE, CSS_PREFIX, GLOBAL_NAME, VERSION } from './names.ts';
 import { ChartBuilder, DEFAULT_THEME, HELPERS } from './spec.js';
 import { chartWindow, parseDuration } from './time.js';
 

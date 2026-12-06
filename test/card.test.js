@@ -19,7 +19,7 @@ registerHooks({
     return nextResolve(specifier, context);
   },
 });
-const { CARD_TAG, CSS_PREFIX } = await import('../src/names.js');
+const { CARD_TAG, CSS_PREFIX } = await import('../src/names.ts');
 await import('../src/card.js');
 const Card = customElements.get(CARD_TAG);
 

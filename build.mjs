@@ -4,7 +4,7 @@
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as esbuild from 'esbuild';
-import { CARD_TAG, VERSION } from './src/names.js';
+import { CARD_TAG, VERSION } from './src/names.ts';
 
 const dev = process.argv.includes('--dev');
 const tag = dev ? process.env.CARD_TAG || `${CARD_TAG}-dev` : null;
