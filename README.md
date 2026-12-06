@@ -107,6 +107,7 @@ scales: {y: {domain: [0, null]}}  # axes
 color: {range: ['#8b7cf6']}       # color scale and legend
 # facet: {by: series}             # small multiples
 # tooltip: false                  # or {title: "= x.toLocaleTimeString()"}
+# highlight: none                 # focused series stays, the others dim: series (default with 2+ series) | none
 # guides: false                   # no axes at all (sparkline)
 accessibility:                    # see Accessibility
   description: auto               # the chart in words for screen readers (default); a text of your own; false
@@ -466,6 +467,41 @@ mark's `tooltip`, `tooltip.title`, facet labels and `definition`) has `fmt`:
 tooltip:
   title: "= fmt.date(x, 'ddd d MMMM, HH:mm')"
 ```
+
+## `highlight`: the focused series
+
+While a point is focused (hover, touch, keyboard), the other series dim and the focused one keeps its look; nothing
+changes without focus. A series is what has its own color and tooltip line: an entity (the automatic `z`), a `label`
+or a written `z` (bars also a `color` without `z`).
+
+```yaml
+highlight: series   # default when one plot draws two or more series; none (or false): never
+```
+
+- With the shared tooltip (`focus: group-x`, the default with lines) the series at the pointer stays: the area or bar
+  under it, else the line nearest above or below it, where the focus ring is. Keyboard focus there moves along time
+  and dims nothing; with `focus: nearest` it highlights like the pointer. A pinned tooltip keeps the highlight.
+- Rules, ticks, bands, `x: full` / `y: full` rects, the crosshair and marks without a series (a heatmap, unlabelled
+  bars) never dim. A difference dims its two lines; its fills keep their look.
+- A decorative mark dims with the series it carries: an area under a line of the same dataset is the line's series.
+  Give a band of another dataset the line's `label`, so it dims with it:
+
+  ```yaml
+  marks:
+    - areaY: {data: forecast, x: t, y1: p10, y2: p90, fill: '#94a3b8', fillOpacity: 0.18, decorative: true, label: forecast}
+    - lineY: {data: forecast, x: t, y: v, label: forecast}
+    - lineY: {data: actual, x: t, y: v, label: actual}
+  ```
+
+- A mark's own `states:` (TanStack's focus-driven styles) still apply, after the dimming, and win where they set the
+  same property.
+- Small multiples split by series have one series per cell: no highlighting unless `highlight: series` (the other
+  cells then dim). Split otherwise (`facet: {by: day}`), the focused series stays in every cell.
+- Every focus change repaints the chart, so by default a chart highlights only up to 800 painted points: a point of a
+  line or an area counts 1, a dot, bar, rect, cell or text 6 (each is an element of its own), a difference row 2. At
+  that size a focus change costs about 8 ms on a slow wall tablet (Chrome, CPU 4× slower), 2 ms on a desktop.
+  `highlight: series` highlights larger charts too.
+- Custom marks and `definition` charts are not highlighted.
 
 ## JS escape hatch
 

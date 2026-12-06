@@ -45,7 +45,8 @@ src/
   transforms and reducers. `tanstack/` builds the chart:
   `chart-builder.ts` picks the definition, facet or spec path; `spec.ts` assembles one spec from `marks.ts`
   (with `series.ts` for automatic `z`, `mark-data.ts` for rows and labels and `area-baseline.ts` for areas that fill
-  to the bottom of their axis, read from the resolved scale in TanStack's `resolveLayout`), `scales.ts` (x, y and
+  to the bottom of their axis, read from the resolved scale in TanStack's `resolveLayout`, and `highlight.ts` for the
+  dim state that `highlight: series` adds to every mark: TanStack's focus-driven `states`), `scales.ts` (x, y and
   named scales alike, with `local-time-scale.ts`), `color.ts` and `tooltip.ts`; `facet.ts` and `definition.ts` are the other two paths;
   `data-series.ts` reads the built marks as series (every value as the tooltip writes it, through `pointParts`) and
   `accessible.ts` turns them into the description and the table view's model (`ChartBuilder.description`, `table`);
@@ -70,7 +71,8 @@ implements. Adapters never import the UI. `test/architecture.test.ts` checks thi
 - **A mark option** (a card addition like `gradient` or `unit`): its type in `MarkOptionsConfig`
   (`domain/config.ts`), its handling in `adapters/tanstack/marks.ts` (and `tooltip.ts` if the tooltip reads it),
   and its name in `CARD_OPTIONS` there, so it is not passed to TanStack. A TanStack option needs nothing: options
-  go to the mark function as written. A new TanStack mark goes into `MARK_NAMES`.
+  go to the mark function as written. A new TanStack mark goes into `MARK_NAMES`, and into `STATE_MARKS`
+  (`adapters/tanstack/highlight.ts`) when its options take `states`, so it dims with `highlight: series`.
 - **A dataset source** (besides `history`, `statistics`, `rows`, `list`, `forecast`, `state`): its option in
   `DatasetConfig` and `SOURCES` (`domain/config.ts`, with its checks in `checkDatasets`), a port method
   (`application/ports.ts`: a query on `HistorySource` when the recorder answers it, so `fetchRecorded` asks for it;
