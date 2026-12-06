@@ -9,7 +9,7 @@ configured exactly as in the TanStack Charts documentation: `lineY`, `areaY`, `d
 
 ![Four example cards in a dark theme: humidity with humidifier bands and a comfort zone, solar versus house power, today versus yesterday, grid energy bought and sold](https://raw.githubusercontent.com/tobiasz/chart-grammar-card/main/docs/images/overview-dark.png)
 
-Status: early (0.4.x). Built on TanStack Charts 1.x (stable API). Not affiliated with TanStack.
+Status: early (0.5.x). Built on TanStack Charts 1.x (stable API). Not affiliated with TanStack.
 
 Coming from apexcharts-card? [MIGRATION.md](MIGRATION.md) is a guide written for an AI agent that rewrites your cards
 (option mapping tables, what is not supported yet, a worked example).
@@ -182,7 +182,8 @@ back. In between it follows Home Assistant, as apexcharts-card does, without a q
 - Not live: `statistics` (the recorder compiles them every 5 minutes; periods that ended before the moving window
   are dropped), datasets with an `offset` (their data ends before now), until the next `refresh`. Forecasts arrive
   by subscription anyway.
-- `live: false` turns this off: the chart changes only on a refresh (and with a new forecast).
+- `live: false` turns this off: the chart changes only on a refresh (and with a new forecast). With `refresh: false`
+  and live updates, the datasets that are not live keep the data of the last fetch while the window moves on.
 
 ### Lists in attributes (`list:`)
 
