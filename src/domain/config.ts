@@ -6,8 +6,8 @@
 // wrong type would otherwise throw. Options the card does not interpret (most mark options, margin, theme, focus)
 // go to TanStack Charts unchanged.
 
-import { ownValue } from './objects.ts';
-import { parseDuration, type PeriodUnit } from './time.ts';
+import { isRecord, ownValue } from './objects.ts';
+import { DAY, HOUR, MINUTE, parseDuration, type PeriodUnit, WEEK } from './time.ts';
 
 /** "15min", "24h", "7d": a number and one of s, min (or m), h, d, w. Offsets may be signed: "-1d", "+2h". */
 export type Duration = string;
@@ -43,16 +43,52 @@ export type StatisticType = 'mean' | 'min' | 'max' | 'sum' | 'state' | 'change';
 /** A state an interval matches; an unquoted on / off is a boolean in a YAML-mode dashboard (YAML 1.1). */
 export type StateMatch = string | number | boolean;
 
+/** Forecast types of Home Assistant's weather entities. */
+export const FORECAST_TYPES = ['hourly', 'daily', 'twice_daily'] as const;
+export type ForecastType = (typeof FORECAST_TYPES)[number];
+
+/** TanStack Charts transforms available in `pipeline:` (domain/pipeline.ts resolves their options). */
+export const TRANSFORM_NAMES = [
+  'rollingWindow', 'cumulative', 'normalize', 'binX', 'binY', 'binTimeX', 'groupBy', 'rank', 'select', 'fold',
+  'stackRowsY', 'waterfall',
+] as const;
+export type TransformName = (typeof TRANSFORM_NAMES)[number];
+
+/** Reducers of pipeline outputs: TanStack's built-in names, then its reducer functions; also {quantile: p}. */
+export const REDUCER_FUNCTION_NAMES = ['median', 'first', 'last', 'delta', 'ratio', 'variance', 'deviation'] as const;
+export const OUTPUT_REDUCER_NAMES = ['count', 'sum', 'mean', 'min', 'max', ...REDUCER_FUNCTION_NAMES] as const;
+export type ReducerFunctionName = (typeof REDUCER_FUNCTION_NAMES)[number];
+export type OutputReducerName = (typeof OUTPUT_REDUCER_NAMES)[number];
+
+/** Calendar intervals of binTimeX (local time, weeks from Monday). */
+export const INTERVAL_NAMES = ['minute', 'hour', 'day', 'week', 'month'] as const;
+export type IntervalName = (typeof INTERVAL_NAMES)[number];
+
+/** A `pipeline:` step: {transformName: options}, options as in TanStack Charts plus the card's additions. */
+export type PipelineEntry = Readonly<Record<string, Readonly<Record<string, unknown>> | null | undefined>>;
+
 export interface DatasetConfig {
   history?: EntitySource;
   statistics?: EntitySource;
   /** Literal rows. */
   rows?: readonly Readonly<Record<string, unknown>>[];
+  /** Rows from a list in the entities' attributes (`attribute:` names it). */
+  list?: string | readonly string[];
+  /** Rows from the entities' weather forecast. */
+  forecast?: string | readonly string[];
+  /** Forecast type (default hourly). */
+  type?: ForecastType;
+  /** A derived dataset: the final rows of another dataset, with this one's `filter` and `pipeline`. */
+  from?: string;
   /** `intervals`: one row {start, end, state} per stretch of matching states. */
   as?: 'intervals';
   when?: StateMatch | readonly StateMatch[];
-  /** History of this attribute instead of the state. */
-  attribute?: string;
+  /** history: this attribute instead of the state; list: the attribute(s) holding the list, concatenated. */
+  attribute?: string | readonly string[];
+  /** list / forecast: output field ← item key, or "= expression" over the item `d`. */
+  fields?: Readonly<Record<string, string>>;
+  /** TanStack transforms over the rows, in order, after `filter`. */
+  pipeline?: readonly PipelineEntry[];
   period?: StatisticsPeriod;
   stat?: StatisticType;
   resample?: ResampleConfig;
@@ -282,14 +318,184 @@ export interface CardConfig {
   definition?: string;
 }
 
-/** The checks setConfig makes before anything else: a config, with datasets and marks (or a definition). */
+/**
+ * The checks setConfig makes before anything else: a config, with datasets and marks (or a definition), and
+ * datasets that make sense on their own (see checkDatasets). Pipeline steps are checked when they run.
+ */
 export function parseCardConfig(raw: unknown): CardConfig {
   if (!raw) throw new Error('Invalid configuration');
   // The trust boundary: past these checks the config is read as typed, defensively where it matters.
   const config = raw as CardConfig;
   if (!config.data && !config.definition) throw new Error('Missing `data:` (datasets)');
   if (!config.marks && !config.definition) throw new Error('Missing `marks:` (chart layers)');
+  checkDatasets(config.data);
   return config;
+}
+
+// --- Datasets: sources, derived datasets and their order ---------------------------------------------------------
+
+const SOURCES = ['history', 'statistics', 'rows', 'list', 'forecast'] as const;
+export type SourceKind = (typeof SOURCES)[number] | 'from';
+/** Options of a derived dataset (`from:`); everything else shapes a source's rows. */
+const DERIVED_OPTIONS: readonly string[] = ['from', 'filter', 'pipeline', 'names', 'unit', 'units'];
+
+/**
+ * Where a dataset's rows come from: literal rows win over history over statistics (as before list, forecast and
+ * from existed, which checkDatasets keeps alone); null for none.
+ */
+export function sourceOf(dataset: DatasetConfig): SourceKind | null {
+  if (dataset.from !== undefined) return 'from';
+  return SOURCES.find((s) => Boolean(dataset[s])) ?? null;
+}
+
+const quote = (v: unknown): string => JSON.stringify(v) ?? String(v);
+
+/** The problems setConfig reports for `data:`: conflicting sources, unknown or cyclic `from:`, missing options. */
+export function checkDatasets(datasets: CardConfig['data']): void {
+  if (!isRecord(datasets)) return;
+  for (const [key, dataset] of Object.entries(datasets)) {
+    if (!isRecord(dataset)) throw new Error(`dataset "${key}": expected a mapping of options`);
+    const d = dataset as DatasetConfig;
+    const given = SOURCES.filter((s) => d[s] !== undefined);
+    const exclusive = given.filter((s) => s === 'list' || s === 'forecast');
+    if (d.from !== undefined) {
+      if (typeof d.from !== 'string') throw new Error(`dataset "${key}": from: names a dataset`);
+      const other = Object.keys(d).filter((option) => !DERIVED_OPTIONS.includes(option));
+      if (other.length) {
+        throw new Error(`dataset "${key}": ${other.map((o) => `${o}:`).join(', ')} cannot be combined with from: `
+          + `(a derived dataset takes ${DERIVED_OPTIONS.filter((o) => o !== 'from').join(', ')})`);
+      }
+      if (!Object.hasOwn(datasets, d.from)) throw new Error(`dataset "${key}": from: no dataset "${d.from}" in data:`);
+    } else if (exclusive.length && given.length > 1) {
+      throw new Error(`dataset "${key}": one source per dataset, not ${given.map((s) => `${s}:`).join(' and ')}`);
+    }
+    if (d.list !== undefined) {
+      checkEntities(key, 'list', d.list);
+      if (attributesOf(d).length === 0) throw new Error(`dataset "${key}": list: needs attribute: (the attribute holding the list)`);
+    }
+    if (d.forecast !== undefined) {
+      checkEntities(key, 'forecast', d.forecast);
+      if (d.type !== undefined && !FORECAST_TYPES.includes(d.type)) {
+        throw new Error(`dataset "${key}": unknown forecast type ${quote(d.type)} (${FORECAST_TYPES.join(', ')})`);
+      }
+    }
+    if (d.history !== undefined && d.attribute !== undefined && typeof d.attribute !== 'string') {
+      throw new Error(`dataset "${key}": history reads one attribute, not a list`);
+    }
+    if (d.fields !== undefined && (!isRecord(d.fields) || Object.values(d.fields).some((f) => typeof f !== 'string'))) {
+      throw new Error(`dataset "${key}": fields: maps output fields to item keys or "= expressions"`);
+    }
+    checkPipelineNames(key, d.pipeline);
+  }
+  datasetOrder(datasets);
+}
+
+// The shape of `pipeline:` and its transform names; the options are checked when the steps run (domain/pipeline.ts).
+function checkPipelineNames(key: string, pipeline: unknown): void {
+  if (pipeline === undefined || pipeline === null) return;
+  if (!Array.isArray(pipeline)) throw new Error(`dataset "${key}": pipeline: is a list of steps`);
+  pipeline.forEach((step: unknown, i) => {
+    const names = isRecord(step) ? Object.keys(step) : [];
+    const [name] = names;
+    if (name === undefined || names.length !== 1) {
+      throw new Error(`dataset "${key}", pipeline step ${i + 1}: a step is one transform: {transformName: options}`);
+    }
+    if (!isTransformName(name)) {
+      throw new Error(`dataset "${key}", pipeline step ${i + 1}: unknown transform "${name}" (${TRANSFORM_NAMES.join(', ')})`);
+    }
+  });
+}
+
+export function isTransformName(name: string): name is TransformName {
+  return (TRANSFORM_NAMES as readonly string[]).includes(name);
+}
+
+function checkEntities(key: string, source: string, entities: unknown): void {
+  const ok = typeof entities === 'string' || (Array.isArray(entities) && entities.every((e) => typeof e === 'string'));
+  if (!ok) throw new Error(`dataset "${key}": ${source}: takes an entity or a list of entities`);
+}
+
+/** The attributes a dataset reads: one, or a list (list datasets concatenate them in order). */
+export function attributesOf(dataset: DatasetConfig): readonly string[] {
+  const a = dataset.attribute;
+  if (typeof a === 'string') return a ? [a] : [];
+  return Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string' && x !== '') : [];
+}
+
+/** The attribute a history dataset reads instead of the state, if any. */
+export function historyAttribute(dataset: DatasetConfig): string | undefined {
+  return typeof dataset.attribute === 'string' && dataset.attribute ? dataset.attribute : undefined;
+}
+
+/**
+ * Dataset keys in build order: every dataset after the one its `from:` names, otherwise in config order. A cycle
+ * (a → b → a) or a `from:` naming no dataset is an error.
+ */
+export function datasetOrder(datasets: CardConfig['data']): string[] {
+  const order: string[] = [];
+  const visit = (key: string, path: readonly string[]): void => {
+    if (order.includes(key)) return;
+    if (path.includes(key)) throw new Error(`datasets derive from each other: ${[...path.slice(path.indexOf(key)), key].join(' → ')}`);
+    const from = ownValue(datasets, key)?.from;
+    if (from !== undefined) {
+      if (!hasDataset(datasets, from)) throw new Error(`dataset "${key}": from: no dataset ${quote(from)} in data:`);
+      visit(String(from), [...path, key]);
+    }
+    order.push(key);
+  };
+  for (const key of Object.keys(datasets || {})) visit(key, []);
+  return order;
+}
+
+const hasDataset = (datasets: CardConfig['data'], key: unknown): boolean => typeof key === 'string' && Boolean(datasets) && Object.hasOwn(datasets ?? {}, key);
+
+// The time between statistics periods; a month has no fixed length.
+const PERIOD_STEP: Readonly<Record<StatisticsPeriod, number | null>> = { '5minute': 5 * MINUTE, hour: HOUR, day: DAY, week: WEEK, month: null };
+
+/**
+ * The time between a dataset's rows when it is fixed: its `resample` bucket, its statistics period, or that of the
+ * dataset it derives from; null otherwise (raw history, lists).
+ */
+export function rowStep(datasets: CardConfig['data'], key: string): number | null {
+  const seen = new Set<string>();
+  for (let k: string | undefined = key; k !== undefined && !seen.has(k); ) {
+    seen.add(k);
+    const dataset: DatasetConfig | undefined = ownValue(datasets, k);
+    if (!dataset) return null;
+    const kind = sourceOf(dataset);
+    if (dataset.resample && kind !== 'from') return resampleOptions(dataset.resample).step;
+    if (kind === 'statistics') return PERIOD_STEP[dataset.period ?? 'hour'] ?? null;
+    k = kind === 'from' ? dataset.from : undefined;
+  }
+  return null;
+}
+
+/** Entities whose attributes `list:` datasets read (the card redraws when one of them changes). */
+export function listEntities(datasets: CardConfig['data']): string[] {
+  const all = Object.values(datasets || {}).flatMap((d) => (d?.list !== undefined ? entitiesOf(d.list).list : []));
+  return [...new Set(all)];
+}
+
+/** One forecast subscription: an entity and a forecast type. */
+export interface ForecastKey {
+  entity: string;
+  type: ForecastType;
+}
+
+/** The forecasts `forecast:` datasets need, each once. */
+export function forecastKeys(datasets: CardConfig['data']): ForecastKey[] {
+  const keys = new Map<string, ForecastKey>();
+  for (const d of Object.values(datasets || {})) {
+    if (d?.forecast === undefined) continue;
+    const type = forecastType(d);
+    for (const entity of entitiesOf(d.forecast).list) keys.set(`${entity}|${type}`, { entity, type });
+  }
+  return [...keys.values()];
+}
+
+/** A forecast dataset's type (default hourly). */
+export function forecastType(dataset: DatasetConfig): ForecastType {
+  return FORECAST_TYPES.find((t) => t === dataset.type) ?? 'hourly';
 }
 
 // --- Readers: one meaning per option, shared by every layer ------------------------------------------------------
@@ -396,8 +602,18 @@ export function headerItemProblem(item: HeaderItemConfig): string | null {
   return item.entity ? null : 'header item needs `entity:`';
 }
 
-/** True when the dataset `key` comes from Home Assistant (history or statistics), so its rows have derived fields. */
+/**
+ * True when the dataset `key` comes from Home Assistant over the chart window (history, statistics, a list, a
+ * forecast, or a dataset derived from one), so category axes over its derived fields cover the whole window.
+ */
 export function isFetchedDataset(datasets: CardConfig['data'], key: string | null): boolean {
-  const dataset = key == null ? undefined : ownValue(datasets, key);
-  return Boolean(dataset && (dataset.history || dataset.statistics));
+  const seen = new Set<string>();
+  for (let k: string | null | undefined = key; k != null && !seen.has(k); ) {
+    seen.add(k);
+    const dataset: DatasetConfig | undefined = ownValue(datasets, k);
+    const kind = dataset ? sourceOf(dataset) : null;
+    if (kind !== 'from') return kind !== null && kind !== 'rows';
+    k = dataset?.from;
+  }
+  return false;
 }

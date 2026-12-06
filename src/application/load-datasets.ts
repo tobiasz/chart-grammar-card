@@ -12,7 +12,7 @@
 // The window end may lie in the future (`span: {end: day}`): data stops at now and the rest of the axis stays
 // empty. Order per dataset: transform, then resample, then filter (once every dataset is built).
 
-import { type DatasetConfig, type EntitySource, entitiesOf, intervalStates, resampleOptions, transformOf } from '../domain/config.ts';
+import { type DatasetConfig, type EntitySource, entitiesOf, historyAttribute, intervalStates, resampleOptions, transformOf } from '../domain/config.ts';
 import { compileRowFilter, compileValueTransform, type TransformRow } from '../domain/expression.ts';
 import { intervalsOf } from '../domain/intervals.ts';
 import { ownValue } from '../domain/objects.ts';
@@ -93,8 +93,9 @@ export async function loadDatasets(
 // Every source call starts before the first await, so all queries run in parallel.
 async function queryHistory(planned: readonly Planned[], source: HistorySource): Promise<Map<number, HistoryAnswer>> {
   const groups = new Map<number, { window: DatasetWindow; history: EntitySource; attribute?: string }[]>();
-  for (const { dataset: { history, attribute }, window } of planned) {
-    if (history) groups.set(window.offset, [...(groups.get(window.offset) ?? []), { window, history, attribute }]);
+  for (const { dataset, window } of planned) {
+    const { history } = dataset;
+    if (history) groups.set(window.offset, [...(groups.get(window.offset) ?? []), { window, history, attribute: historyAttribute(dataset) }]);
   }
   const answers = await Promise.all([...groups].map(async ([offset, group]): Promise<[number, HistoryAnswer]> => {
     const entities = [...new Set(group.flatMap((d) => entitiesOf(d.history).list))];
@@ -152,7 +153,7 @@ function historyRows(
 ): readonly Row[] {
   const { list, columns } = entitiesOf(source);
   const series = seriesNamer(dataset, deps.entities);
-  const { attribute } = dataset;
+  const attribute = historyAttribute(dataset);
   // States on the axis (recorded time − offset) from the dataset start: the state, or the attribute's value.
   const states = (entity: string): TimedState[] => statesFrom(
     (ownValue(history, entity) ?? []).map((r) => ({ t: r.time - w.offset, s: attribute ? ownValue(r.attributes, attribute) : r.state })),

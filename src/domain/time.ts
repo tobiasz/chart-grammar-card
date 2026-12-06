@@ -78,6 +78,77 @@ export function addDuration(t: number, ms: number): number {
   return d.getTime();
 }
 
+// --- Times in data (list items, forecasts) ------------------------------------------------------------------------
+
+// "2026-12-06", "2026-12-06T10:15", "2026-12-06 10:15:00.5", each time optionally with "Z" or an offset.
+const DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d+))?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?)?$/i;
+
+/** Local fields of a time: year, month (0–11), day, hour, minute, second, millisecond. */
+type Fields = readonly [y: number, mo: number, d: number, h: number, mi: number, s: number, ms: number];
+
+const offsetAt = (t: number): number => -new Date(t).getTimezoneOffset() * MINUTE;
+
+function isWallTime(t: number, [y, mo, d, h, mi, s, ms]: Fields): boolean {
+  const x = new Date(t);
+  return x.getFullYear() === y && x.getMonth() === mo && x.getDate() === d && x.getHours() === h
+    && x.getMinutes() === mi && x.getSeconds() === s && x.getMilliseconds() === ms;
+}
+
+// The instant of a local wall-clock time. A time skipped by DST moves forward by the change (02:30 → 03:30, as the
+// Date constructor does). A time that happens twice is the first one, unless the previous time of the same list
+// (`after`) is not before it: then the second one, so the list of a 25-hour day keeps ascending.
+function localInstant(fields: Fields, after: number | undefined): number {
+  const [y, mo, d, h, mi, s, ms] = fields;
+  const first = new Date(y, mo, d, h, mi, s, ms).getTime();
+  if (after === undefined || first > after) return first;
+  const later = first + offsetAt(first) - offsetAt(first + DAY);
+  return later > first && isWallTime(later, fields) ? later : first;
+}
+
+const daysInMonth = (y: number, month: number): number => new Date(Date.UTC(y, month, 0)).getUTCDate();
+
+function parseTimeText(text: string, after: number | undefined): number | null {
+  const m = DATE_TIME.exec(text.trim());
+  if (!m) return null;
+  const [, y, mo, d, h, mi, s, frac, zone] = m.map((part) => part ?? '');
+  const year = Number(y);
+  const month = Number(mo);
+  const day = Number(d);
+  const hour = Number(h || 0);
+  const minute = Number(mi || 0);
+  const second = Number(s || 0);
+  const ms = frac ? Number(frac.padEnd(3, '0').slice(0, 3)) : 0;
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month) || hour > 23 || minute > 59 || second > 59) return null;
+  const fields: Fields = [year, month - 1, day, hour, minute, second, ms];
+  if (!zone) return localInstant(fields, after);
+  const utc = Date.UTC(year, month - 1, day, hour, minute, second, ms);
+  if (zone.toUpperCase() === 'Z') return utc;
+  const [, sign = '+', zh = '0', zm = '0'] = /^([+-])(\d{2}):?(\d{2})?$/.exec(zone) ?? [];
+  if (Number(zh) > 23 || Number(zm) > 59) return null;
+  return utc - (sign === '-' ? -1 : 1) * (Number(zh) * HOUR + Number(zm) * MINUTE);
+}
+
+/**
+ * A time from data → ms, or null when it is none:
+ *   - ISO 8601 with "Z" or an offset ("2026-12-06T10:00:00+01:00"): that instant;
+ *   - a date ("2026-12-06"): local midnight;
+ *   - a date and time without offset ("2026-12-06 10:15", "2026-12-06T10:15:00"): that local time (see
+ *     localInstant for DST; `after` is the previous time of the same list);
+ *   - a number: epoch seconds below 1e11, else milliseconds; a Date: its time.
+ * Parsed here rather than by Date.parse, which reads offset-less times as UTC or (Safari) not at all.
+ */
+export function parseTime(value: unknown, after?: number): number | null {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return null;
+    return Math.abs(value) < 1e11 ? value * SECOND : value;
+  }
+  if (value instanceof Date) {
+    const t = value.getTime();
+    return Number.isFinite(t) ? t : null;
+  }
+  return typeof value === 'string' ? parseTimeText(value, after) : null;
+}
+
 /** The time range a chart shows; `now` splits it into data and the empty future part. */
 export interface ChartWindow {
   start: number;

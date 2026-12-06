@@ -50,16 +50,19 @@ export function numberOrNull(x: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-/** `row` with the fields derived from its time `t`. */
-export function withTimeFields<R extends { t: Date }>(row: R, labels: DateLabels): R & TimeFields {
-  const d = row.t;
+/** The fields derived from a time. */
+export function timeFields(d: Date, labels: DateLabels): TimeFields {
   return {
-    ...row,
     hour: d.getHours(),
     day: labels.day(d),
     weekday: labels.weekday(d),
     date: new Date(d.getFullYear(), d.getMonth(), d.getDate()),
   };
+}
+
+/** `row` with the fields derived from its time `t`. */
+export function withTimeFields<R extends { t: Date }>(row: R, labels: DateLabels): R & TimeFields {
+  return { ...row, ...timeFields(row.t, labels) };
 }
 
 /** One Date object per instant, across all datasets: TanStack's grouped tooltip groups points by x value. */

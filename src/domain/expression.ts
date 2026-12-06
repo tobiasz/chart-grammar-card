@@ -1,5 +1,6 @@
-// JavaScript from the dashboard: "= …" channels and formats, data `transform` / `filter`, header transforms, the
-// tooltip title and the `definition` escape hatch are all compiled here, into functions with fixed parameters.
+// JavaScript from the dashboard: "= …" channels and formats, data `transform` / `filter`, list `fields`, pipeline
+// accessors, header transforms, the tooltip title and the `definition` escape hatch are all compiled here, into
+// functions with fixed parameters.
 // The code runs in the browser of everyone who opens the dashboard (see README, "Security").
 
 /** The number formatter expressions get as `fmt(v, decimals)`. */
@@ -47,6 +48,16 @@ export function compileValueTransform(text: unknown): (v: number, row: Transform
 /** Data `filter`: false for rows to drop; `d` is the row, `v` its value. */
 export function compileRowFilter(text: unknown): (d: unknown, v: unknown) => unknown {
   return compileExpression<[d: unknown, v: unknown]>(text, ['d', 'v'], 'filter');
+}
+
+/** A `fields:` expression of a list or forecast dataset: the item `d` → the field's value. */
+export function compileFieldExpression(text: unknown): (d: unknown) => unknown {
+  return compileExpression<[d: unknown]>(text, ['d'], 'fields');
+}
+
+/** An accessor in `pipeline:` options: the row `d` (and TanStack's `ctx`: index, data) → a value. */
+export function compilePipelineExpression(text: unknown): (d: unknown, ctx: unknown) => unknown {
+  return compileExpression<[d: unknown, ctx: unknown]>(text, ['d', 'ctx'], 'pipeline');
 }
 
 /** Header `transform`: the state value `v` → the value shown; `hass` for other entities. */

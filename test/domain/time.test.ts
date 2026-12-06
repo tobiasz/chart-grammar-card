@@ -3,7 +3,7 @@
 // arithmetic in the zones with DST.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { addDuration, chartWindow, parseDuration, parseOffset } from '../../src/domain/time.ts';
+import { addDuration, chartWindow, parseDuration, parseOffset, parseTime } from '../../src/domain/time.ts';
 
 const MIN = 6e4;
 const H = 36e5;
@@ -88,5 +88,89 @@ describe('chartWindow across DST', () => {
       const hour = chartWindow({ span: { length: '90min', end: 'hour' } }, now);
       assert.deepEqual([hour.start, hour.end], [local(y, m, d, 16) - 90 * MIN, local(y, m, d, 16)]);
     }
+  });
+});
+
+describe('parseTime', () => {
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  // A local time as a provider without offsets writes it: "2026-12-06 00:15:00".
+  const naive = (t: number, sep = ' '): string => {
+    const d = new Date(t);
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}${sep}${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  };
+
+  it('reads ISO 8601 with Z or an offset as that instant', () => {
+    const t = Date.UTC(2026, 11, 6, 9, 0);
+    assert.equal(parseTime('2026-12-06T10:00:00+01:00'), t);
+    assert.equal(parseTime('2026-12-06T09:00:00Z'), t);
+    assert.equal(parseTime('2026-12-06t09:00:00z'), t);
+    assert.equal(parseTime('2026-12-06T04:00:00-05:00'), t);
+    assert.equal(parseTime('2026-12-06T14:30:00+0530'), t);
+    assert.equal(parseTime('2026-12-06T10:00+01'), t);
+    assert.equal(parseTime('2026-12-06 10:00:00+01:00'), t, 'Python str(datetime)');
+    assert.equal(parseTime(' 2026-12-06T09:00:00.250Z '), t + 250);
+    assert.equal(parseTime('2026-12-06T09:00:00.123456+00:00'), t + 123);
+  });
+
+  it('reads a date as local midnight and a time without offset as local time', () => {
+    assert.equal(parseTime('2026-12-06'), local(2026, 11, 6));
+    assert.equal(parseTime('2026-12-06 00:15:00'), local(2026, 11, 6, 0, 15));
+    assert.equal(parseTime('2026-12-06 00:15'), local(2026, 11, 6, 0, 15));
+    assert.equal(parseTime('2026-12-06T23:45:30'), local(2026, 11, 6, 23, 45) + 30e3);
+    assert.equal(parseTime('2026-02-28T12:00'), local(2026, 1, 28, 12));
+  });
+
+  it('reads numbers as epoch seconds below 1e11, else milliseconds, and Dates as their time', () => {
+    assert.equal(parseTime(1733475600), 1733475600000);
+    assert.equal(parseTime(1733475600.5), 1733475600500);
+    assert.equal(parseTime(1733475600000), 1733475600000);
+    assert.equal(parseTime(0), 0);
+    assert.equal(parseTime(new Date(1733475600000)), 1733475600000);
+  });
+
+  it('gives null for anything else, without throwing', () => {
+    for (const v of [
+      '', 'now', 'today', '1733475600', '2026-13-01', '2026-02-30', '2026-12-06 24:00', '2026-12-06 10:60',
+      '2026-12-06T10:00:61', '2026-12-06T10:00:00+25:00', '2026-12-06T10', '06.12.2026 10:00', '2026-12-06Z',
+      'Sun Dec 06 2026', NaN, Infinity, null, undefined, true, {}, [], new Date(NaN),
+    ]) {
+      assert.equal(parseTime(v), null, String(v));
+    }
+  });
+
+  it('moves a local time skipped by DST forward by the change', () => {
+    let gaps = 0;
+    for (const [y, m, d] of DST_DATES) {
+      for (let h = 0; h < 4; h++) {
+        if (new Date(y, m, d, h, 30).getHours() === h) continue; // not skipped in this zone
+        gaps += 1;
+        const t = parseTime(`${y}-${pad(m + 1)}-${pad(d)} ${pad(h)}:30`);
+        assert.ok(t !== null);
+        assert.deepEqual([new Date(t).getHours(), new Date(t).getMinutes()], [h + 1, 30]);
+      }
+    }
+    if (HAS_DST) assert.ok(gaps > 0, 'no DST gap exercised');
+  });
+
+  it('reads the local times of a 23- and a 25-hour day in order, quarter by quarter', () => {
+    const lengths: number[] = [];
+    for (const [y, m, d] of DST_DATES) {
+      // What a provider writes for every quarter hour of the local day: repeated times in the hour DST gives back.
+      const instants: number[] = [];
+      for (let t = local(y, m, d); t < local(y, m, d + 1); t += 15 * MIN) instants.push(t);
+      let previous: number | undefined;
+      const parsed = instants.map((t, i) => {
+        const p = parseTime(naive(t, i % 2 ? 'T' : ' '), previous) ?? Number.NaN;
+        previous = p;
+        return p;
+      });
+      assert.deepEqual(parsed, instants);
+      lengths.push(instants.length / 4);
+      // Without the previous time, a repeated time is its first occurrence (an hour earlier).
+      const repeated = instants.filter((t, i) => instants.findIndex((u) => naive(u) === naive(t)) !== i);
+      assert.equal(repeated.length, instants.length > 96 ? 4 : 0);
+      for (const t of repeated) assert.equal(parseTime(naive(t)), t - H);
+    }
+    if (HAS_DST) assert.ok(lengths.includes(23) && lengths.includes(25), `no DST day exercised: ${lengths}`);
   });
 });
