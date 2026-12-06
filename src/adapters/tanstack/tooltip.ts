@@ -108,7 +108,9 @@ export function cardTooltip(ctx: CardContext, { descriptions, order }: TooltipMa
       const t = fieldValue(p0.datum || {}, 't');
       if (isDate(t)) return ctx.fmt.dateTime(t);
     }
-    const x = p0.xValue;
+    // A bar on a time axis stands for its row's period (an hourly price): headed by its start `t`, not its middle.
+    const t = desc?.name === 'barY' ? fieldValue(p0.datum || {}, 't') : undefined;
+    const x = isDate(p0.xValue) && isDate(t) ? t : p0.xValue;
     if (isDate(x)) return ctx.longWindow ? ctx.fmt.dateTime(x) : ctx.fmt.time(x);
     return x == null ? '' : String(x);
   };

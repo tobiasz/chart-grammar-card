@@ -372,6 +372,11 @@ describe('lists, forecasts and derived datasets on the chart', () => {
     assert.deepEqual(scene.points.filter((p) => p.markId === 'm0').map((p) => +p.xValue), [START + H / 2, START + 1.5 * H]);
     assert.match(svg, /#f87171/i);
     assert.match(svg, /#34d399/i);
+    // The tooltip of a bar is headed by the start of its period, not by its middle.
+    const spec = builder(config, data).spec();
+    const bar = tc.createChartScene(tc.defineChart(spec), { width: 600, height: 220 }).points.find((p) => p.markId === 'm0');
+    assert.ok(bar);
+    assert.equal(tooltipOf(spec)([bar]), '00:00\n0,2');
   });
 
   it('labels and units of lists, forecasts and derived datasets come from their names, units and unit', () => {
