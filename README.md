@@ -347,6 +347,7 @@ scales:
   # ticks: a count; by default about one per 30 px so `nice` stays tight; default tick labels use the number format
   # of the user's profile
   # format: a time pattern ('HH:mm', 'd.MM', 'MMM yyyy'), {unit, precision} or an expression "= v.toFixed(1)"
+  # with {precision} the ticks step by at least 10^-precision (precision: 0 = whole numbers), so labels never repeat
   # axis: false hides the axis; extra named scales: {channel: y, side: right} + `yScale: name` on a mark
 color:
   type: continuous                # interpolates between the range colors (hex); without type: categories

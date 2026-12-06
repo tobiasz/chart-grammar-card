@@ -78,7 +78,7 @@ colors, units and header states. README.md describes the target format; read it 
 | `yaxis[].min` / `max` | `scales.y.domain: [min, max]`; a missing end is `null` (from the data), e.g. `[0, null]` |
 | `min: '\|-5\|'`, `max: '\|+5\|'` (relative to the data) | `domain: ["= min - 5", "= max + 5"]` (`min`, `max` are the extremes of all marks on the axis, `ruleY` thresholds included) |
 | `align_to: 5` | round in the expression: `"= Math.floor((min - 5) / 5) * 5"`, `"= Math.ceil((max + 5) / 5) * 5"` |
-| `yaxis[].decimals`, `labels.formatter` | `scales.y.format: {precision, unit}` or `"= …"` |
+| `yaxis[].decimals`, `labels.formatter` | `scales.y.format: {precision, unit}` (the ticks then step by at least 10^-precision, so labels never repeat) or `"= …"` |
 | `yaxis[].apex_config.tickAmount`, `stepSize` | `scales.y.ticks: <number>` (approximate tick count); exact values: `scales.y.axis.ticks.values: [0, 20, 40]` |
 | `plotOptions.bar.columnWidth`, `borderRadius` | `inset` / `maxThickness` (px) and `radius` on `barY` |
 | `legend.show: true` (≥ 2 series) | a legend from the color scale: marks without `stroke`/`fill`, with `label`, and `color: {domain: [labels], range: [colors], legend: true}` on the card |

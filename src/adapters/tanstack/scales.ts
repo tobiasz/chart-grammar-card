@@ -40,11 +40,23 @@ type ScaleFactory = () => AnyScale;
 type PositionScale = ChartPositionScaleOptions | null;
 export type PositionScales = { x: PositionScale; y: PositionScale } & Record<string, PositionScale>;
 
-/** Linear scale whose default tick labels follow the user's number format, with the decimals of the tick step. */
-export function scaleLinearLocale(fmt: Formatter): () => LinearScale {
+/**
+ * Linear scale whose default tick labels follow the user's number format, with the decimals of the tick step. With
+ * `decimals` (a format's precision) its ticks and `nice` step by at least 10^-decimals, so labels written with that
+ * many decimals never repeat ("23, 23, 24" for ticks 22.5, 23, 23.5).
+ */
+export function scaleLinearLocale(fmt: Formatter, decimals?: number): () => LinearScale {
   const localized = (s: LinearScale): LinearScale => {
-    const copy = s.copy;
+    const { copy, ticks, nice } = s;
     s.copy = () => localized(copy());
+    if (decimals !== undefined) {
+      s.ticks = (count = 10) => coarseTicks(ticks(count), s.domain(), decimals);
+      s.nice = (count = 10) => {
+        nice(count);
+        if (tickStep(ticks(count)) < 10 ** -decimals) s.domain(coarseDomain(s.domain(), decimals));
+        return s;
+      };
+    }
     s.tickFormat = (count = 10) => {
       const ticks = s.ticks(count);
       const step = ticks.length > 1 ? Math.abs(Number(ticks[1]) - Number(ticks[0])) : 0;
@@ -57,11 +69,50 @@ export function scaleLinearLocale(fmt: Formatter): () => LinearScale {
   return () => localized(scaleLinear());
 }
 
-function scaleFactory(ctx: CardContext, type: ScaleType): ScaleFactory {
+// The step between ticks (Infinity for fewer than two).
+const tickStep = (ticks: readonly unknown[]): number => (ticks.length > 1 ? Math.abs(Number(ticks[1]) - Number(ticks[0])) : Number.POSITIVE_INFINITY);
+// A tolerance for steps computed in floating point (0.30000000000000004 − 0.2).
+const EPSILON = 1e-9;
+
+// `ticks` when they step by at least 10^-decimals, else the multiples of 10^-decimals in the domain (fewer ticks,
+// in the order of the domain).
+function coarseTicks(ticks: number[], domain: readonly number[], decimals: number): number[] {
+  const unit = 10 ** -decimals;
+  if (tickStep(ticks) >= unit * (1 - EPSILON)) return ticks;
+  const [a = 0, b = 0] = domain;
+  const f = 10 ** decimals;
+  const out: number[] = [];
+  for (let k = Math.ceil(Math.min(a, b) * f - EPSILON); k <= Math.floor(Math.max(a, b) * f + EPSILON); k += 1) out.push(k / f);
+  return a > b ? out.reverse() : out;
+}
+
+// The domain widened to multiples of 10^-decimals (in its own direction).
+function coarseDomain(domain: readonly number[], decimals: number): [number, number] {
+  const [a = 0, b = 0] = domain;
+  const f = 10 ** decimals;
+  const lo = Math.floor(Math.min(a, b) * f + EPSILON) / f;
+  const hi = Math.ceil(Math.max(a, b) * f - EPSILON) / f;
+  return a > b ? [hi, lo] : [lo, hi];
+}
+
+// The decimals a tick format writes at most: the precision of {unit, precision} (default 1), none for a time
+// pattern or an expression.
+function formatDecimals(s: ScaleConfig): number | undefined {
+  const ticks = s.axis && typeof s.axis === 'object' && s.axis.ticks ? s.axis.ticks : undefined;
+  const format = ticks?.format ?? s.format;
+  if (!format || typeof format !== 'object') return undefined;
+  const p = Math.round(Number(format.precision ?? 1));
+  return Number.isFinite(p) ? Math.min(20, Math.max(0, p)) : 1;
+}
+
+function scaleFactory(ctx: CardContext, type: ScaleType, s: ScaleConfig): ScaleFactory {
   switch (type) {
     case 'time': return ctx.helpers.scaleTime;
     case 'utc': return scaleUtc;
-    case 'linear': return ctx.scaleLinear;
+    case 'linear': {
+      const decimals = formatDecimals(s);
+      return decimals === undefined ? ctx.scaleLinear : scaleLinearLocale(ctx.fmt, decimals);
+    }
     case 'band': return scaleBand;
     case 'point': return scalePoint;
   }
@@ -256,7 +307,7 @@ function positionScale(
   const categories = found && (typeof first === 'string' || (CATEGORY_MARKS.includes(found.name) && typeof first === 'number'
     && !(axis === 'y' && found.name === 'barY') && !(axis === 'x' && found.name === 'barX')));
   const type = scaleType(s.type || (first instanceof Date ? 'time' : categories ? 'band' : 'linear'));
-  const factory = scaleFactory(ctx, type);
+  const factory = scaleFactory(ctx, type, s);
   const out: ChartPositionScaleOptions = { scale: scaleInput(factory, axisDomain(ctx, s, type, axis, found, data, faceted), s.padding) };
   out.axis = axisOptions(ctx, s, type, axis);
   if (type === 'linear') out.nice = niceOption(ctx, s, out.axis, axis);
@@ -273,7 +324,7 @@ function positionScale(
 // A named scale (`yScale: power` on a mark): linear by default, on the y channel.
 function namedScale(ctx: CardContext, s: ScaleConfig): ChartPositionScaleOptions {
   const type = scaleType(s.type || 'linear');
-  const factory = scaleFactory(ctx, type);
+  const factory = scaleFactory(ctx, type, s);
   const channelName = s.channel || 'y';
   const axis = axisOptions(ctx, s, type, channelName);
   return {

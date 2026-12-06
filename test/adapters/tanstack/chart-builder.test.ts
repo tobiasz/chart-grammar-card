@@ -2,11 +2,12 @@ import * as tc from '@tanstack/charts';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { CustomMark } from '../../../src/adapters/tanstack/context.ts';
+import { scaleLinearLocale } from '../../../src/adapters/tanstack/scales.ts';
 import type { CardConfig } from '../../../src/domain/config.ts';
 import type { Datasets } from '../../../src/domain/rows.ts';
 import type { ChartWindow } from '../../../src/domain/time.ts';
 import {
-  at, build, builder, domainOf, H, hass, PL, RANGE, sceneOf, series, START, ticksOf, tooltipAt, tooltipOf, yaml,
+  at, build, builder, domainOf, H, hass, PL, RANGE, type Scene, sceneOf, series, START, ticksOf, tooltipAt, tooltipOf, yaml,
 } from './helpers.ts';
 
 describe('marks and scales', () => {
@@ -270,6 +271,43 @@ describe('numeric axis', () => {
     const big = build({ data: { t: { history: 'sensor.t' } }, marks: [{ lineY: { x: 't', y: 'v' } }] }, { t: series([0, 30000]) });
     // A no-break space, as Intl groups Polish thousands.
     assert.ok(ticksOf(big.scene, 'y').includes('10 000'.replace(' ', '\u00a0')), ticksOf(big.scene, 'y').join(' '));
+  });
+
+  it('never repeats a tick label: ticks step by at least the precision of the format', () => {
+    const data = { t: series([22.6, 25.4]) };
+    const scene = (y: NonNullable<CardConfig['scales']>['y'], height = 180): Scene => {
+      const config: CardConfig = { data: { t: { history: 'sensor.t' } }, marks: [{ lineY: { x: 't', y: 'v' } }], scales: { y }, height };
+      return sceneOf(builder(config, data), { width: 600, height });
+    };
+    // A 22.5–25.5 domain: TanStack's ticks step by 0.5 from 200 px on ("23 23 24 24 25 25 26" with precision 0),
+    // by 1 at the default 180 px (or with a legend); whole numbers at every height.
+    for (const height of [180, 200, 240, 300]) {
+      const fixed = scene({ domain: [22.5, 25.5], nice: false, format: { unit: '°C', precision: 0 } }, height);
+      assert.deepEqual(ticksOf(fixed, 'y'), ['23 °C', '24 °C', '25 °C'], `${height} px`);
+      // With nice the domain ends on such a step too.
+      const niced = scene({ domain: [22.5, 25.5], format: { precision: 0 } }, height);
+      assert.deepEqual(domainOf(niced, 'y'), [22, 26], `${height} px`);
+      assert.deepEqual(ticksOf(niced, 'y'), ['22', '23', '24', '25', '26'], `${height} px`);
+    }
+    // {unit} alone writes one decimal at most: no step below 0.1.
+    const tenths = sceneOf(builder({ data: { t: { history: 'sensor.t' } }, marks: [{ lineY: { x: 't', y: 'v' } }], scales: { y: { domain: [0.2, 0.45], nice: false, format: { unit: 'kW' } } } }, { t: series([0.2, 0.45]) }), { width: 600, height: 300 });
+    assert.deepEqual(ticksOf(tenths, 'y'), ['0,2 kW', '0,3 kW', '0,4 kW']);
+    // The default format takes its decimals from the step: "22,5 23,0 …".
+    assert.deepEqual(ticksOf(scene({ domain: [22.5, 25.5] }, 240), 'y'), ['22,5', '23,0', '23,5', '24,0', '24,5', '25,0', '25,5']);
+  });
+
+  it('writes distinct default tick labels for any domain and tick count', () => {
+    const scale = scaleLinearLocale(PL)();
+    for (let i = 0; i < 400; i += 1) {
+      const lo = Math.round(((i * 7919) % 2000) - 1000) / 10 ** (i % 5);
+      const width = (((i * 104729) % 997) + 1) / 10 ** (i % 4);
+      const domain = [lo, lo + width];
+      for (const count of [2, 3, 4, 5, 7, 10]) {
+        const s = scale.copy().domain(domain);
+        const labels = s.ticks(count).map(s.tickFormat(count));
+        assert.equal(new Set(labels).size, labels.length, `${domain} × ${count}: ${labels.join(' ')}`);
+      }
+    }
   });
 
   it('rounds the default y domain tightly on the default card height', () => {
