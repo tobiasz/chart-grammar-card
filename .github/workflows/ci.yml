@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: dist/ matches the sources
+        run: git diff --exit-code dist/
+
+  hacs:
+    # The HACS action validates public repositories only. push, pull_request and workflow_dispatch payloads carry
+    # repository.private; for `schedule` the events reference documents no payload (GitHub.com has added the
+    # repository since 2022), and a missing value would make `!…private` true. So: skip the job when the payload
+    # says private, and let the API decide when the payload is silent.
+    if: github.event.repository.private != true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Public repository?
+        id: repo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          if [ -z "$PRIVATE" ]; then PRIVATE=$(gh api "repos/$GITHUB_REPOSITORY" --jq .private); fi
+          echo "private=$PRIVATE" >> "$GITHUB_OUTPUT"
+      - if: steps.repo.outputs.private == 'false'
+        uses: hacs/action@main
+        with:
+          category: plugin
+          ignore: brands

@@ -1,0 +1,173 @@
+# Migrating from apexcharts-card: instructions for an AI agent
+
+This file is written for an AI agent (Claude Code or another) that moves `custom:apexcharts-card` cards to
+`custom:chart-grammar-card`. For example, in your Home Assistant configuration repository:
+
+> Move the ApexCharts cards in `dashboards/energy.yaml` to chart-grammar-card following MIGRATION.md and README.md from
+> the chart-grammar-card repository. Do not save anything; show me the YAML and a list of differences.
+
+Or paste this file, README.md and your card's YAML to the agent.
+
+---
+
+## Task
+
+You move `custom:apexcharts-card` cards (and wrapper cards that take the same configuration) to
+`custom:chart-grammar-card`. The goal is the same message, not the same pixels: the same data, time window, series,
+colors, units and header states. README.md describes the target format; read it before the first card.
+
+## Rules
+
+1. **Only entities and attributes from the source card.** Do not add new ones. If you can reach Home Assistant (MCP,
+   API, templates), check that the entities exist, their units, and that `statistics` sources have a `state_class`.
+2. **Keep** series names (as `label`), colors, `unit`, `float_precision` (as `precision`), `graph_span`, height and
+   header states.
+3. **One y axis.** Several `yaxis` with the same unit become one axis. Axes with different units are two measures:
+   propose two cards or a `facet`. Build a second axis (a named scale, `scales.<name>: {channel: y, side: right}` and
+   `yScale: <name>` on the mark) only when the user asks for it.
+4. **JS expressions** in apexcharts-card are function bodies (`transform: "return x / 1000;"`, `EVAL:function…`). Here
+   they are expressions after `=`, or bare in `transform` / `filter`:
+   - `transform` gets the number `v` (the state is already a number): `return x / 1000;` → `v / 1000`. `null` drops
+     the point (a gap). Turn several statements into one expression or `(() => { … })()`.
+   - A text state (`on`/`off`, modes) does not reach `transform`, because it is not a number: use `as: intervals` with
+     `when` and a `rect` mark (intervals `start`–`end`).
+   - Axis formatters (`yaxis.labels.formatter`) → `scales.y.format` (`{unit, precision}` or `"= …"` with `v`).
+   - A custom tooltip (`tooltip.custom`) → `tooltip: "= …"` on a mark (`d` row, `p` point, `fmt(v, decimals)`). A
+     custom line replaces the default one entirely (no label in front). Different decimals per series in one mark:
+     `precision: {bought: 0, sold: 2}` (keys are `series` values or the `label`).
+   - Logic over several series at once (e.g. "which one is active") → `tooltip.title` on the card. The expression gets
+     `x` (the hovered time) and `at('dataset')`: the dataset's `v` at that time (`at('dataset', 'field')` for another
+     field, `null` when missing), and for an `as: intervals` dataset the interval row containing `x`, or `null`. Set
+     `tooltip: false` on the marks so only the title builds the tooltip; separate lines with `'\n'`. Return text, not
+     HTML. (There are also `points`, the focused marks' points: `p.markId` is the mark's `id`, `p.datum` the row,
+     `p.xValue`, `p.yValue`; a `rect` band is rarely among them, so use `at` for intervals.)
+   - Quote expressions in YAML (`transform: "v > 0 ? v : null"`): a colon followed by a space, or a leading `-`, `[`
+     or `{`, breaks YAML otherwise. Write multi-line expressions as a `|-` block (a newline in JS text is then a plain
+     `'\n'`); inside YAML double quotes you would need `\\n`.
+   - Order inside a dataset: `transform`, then `resample`, then `filter`.
+5. **Leave styling to the card.** Drop options the theme handles: `toolbar`, `zoom`, `animations`, grid and axis
+   colors (`grid.*`, `foreColor`, `labels.style`), `tooltip.theme`, `legend.labels.colors`, `datetimeUTC`, `locale`,
+   `hours_12`, `cache`.
+6. **A color is a constant, not a field.** `stroke` and `fill` take a color (`'#f97316'`) or an expression `"= …"`,
+   never a field name. To put a mark in the legend, give it no `stroke`/`fill` but a `label` (the card assigns it to
+   the color scale under that label; this applies to `lineY` and `areaY` too, also with a single-entity dataset), and
+   set the colors in `color: {domain: [labels], range: [colors], legend: true}`. A dataset with several entities in
+   one mark: `z: series`, with the `names` values in `domain`. Backgrounds and bands outside the legend keep `fill` and
+   `decorative: true`. Without `z`, a labelled multi-entity mark is named `label · series` in the legend and tooltip.
+7. **Never guess silently.** List everything that does not map 1:1 under "Differences", with a proposal.
+
+## Mapping: card
+
+| apexcharts-card | chart-grammar-card |
+| --- | --- |
+| `graph_span: 24h` | `span: 24h` |
+| `graph_span: 30d` + `span: {end: day}` | `span: {length: 30d, end: day}` (`end`: `hour`, `day`, `week`, `month`, `year`) |
+| `graph_span: 24h` + `span: {start: day}` | `span: {length: 24h, start: day}` |
+| `span.offset: -1d` | `span: {length: …, start/end: …, offset: -1d}` (shifts the whole window) |
+| `update_interval: 1min` | `refresh: 1min` (at least 10 s) |
+| `header.title` / `name`, `icon` | `name`, `icon` |
+| `header.show_states` + series with `show.in_header` | a `header:` list (`entity`, `name`, `unit`, `precision`, `attribute`, `transform`) |
+| a series with `show.in_chart: false` | only a `header:` entry, no dataset and no mark |
+| `apex_config.chart.height` | `height` |
+| `chart.sparkline.enabled: true` | `guides: false` |
+| `stroke.curve` | `curve` on `lineY`/`areaY` (not on `differenceY`, which draws straight segments) |
+| `fill.type: gradient` + `opacityFrom`/`opacityTo` | `gradient: [opacityFrom, opacityTo]` on `areaY` |
+| `yaxis[].min` / `max` | `scales.y.domain: [min, max]`; a missing end is `null` (from the data), e.g. `[0, null]` |
+| `min: '\|-5\|'`, `max: '\|+5\|'` (relative to the data) | `domain: ["= min - 5", "= max + 5"]` (`min`, `max` are the extremes of all marks on the axis, `ruleY` thresholds included) |
+| `align_to: 5` | round in the expression: `"= Math.floor((min - 5) / 5) * 5"`, `"= Math.ceil((max + 5) / 5) * 5"` |
+| `yaxis[].decimals`, `labels.formatter` | `scales.y.format: {precision, unit}` or `"= …"` |
+| `yaxis[].apex_config.tickAmount`, `stepSize` | `scales.y.ticks: <number>` (approximate tick count); exact values: `scales.y.axis.ticks.values: [0, 20, 40]` |
+| `plotOptions.bar.columnWidth`, `borderRadius` | `inset` / `maxThickness` (px) and `radius` on `barY` |
+| `legend.show: true` (≥ 2 series) | a legend from the color scale: marks without `stroke`/`fill`, with `label`, and `color: {domain: [labels], range: [colors], legend: true}` on the card |
+| `legend.position`, `legend.horizontalAlign` | drop (the legend sits above the chart) |
+| `header.colorize_states`, `header.floating`, `show.last_updated` | drop |
+| `stacked: true` | one dataset with a list of entities (`history: [a, b]`) and one `areaY`/`barY` mark with `y: v` (stacked by default) |
+| `all_series_config` | merge into every series before mapping |
+| `now.show` | drop (the window ends now) |
+| `chart_type: scatter` | `dot` |
+| `chart_type: pie`, `donut`, `radialBar` | the `definition` escape hatch, or keep ApexCharts |
+| `brush`, `header_actions`, `color_threshold` on lines | not supported yet; list under "Differences" |
+
+## Mapping: series
+
+| apexcharts-card | chart-grammar-card |
+| --- | --- |
+| `entity`, `attribute` | a dataset in `data:` (`history: entity`, `attribute`); series with the same settings may share one (`history: [a, b]` or `history: {column: entity}`) |
+| `name` | `label` on the mark (and `names` in the dataset) |
+| `type: line` | `lineY` |
+| `type: area` | `areaY` with `fill` (and `gradient` or `fillOpacity`); with `stroke_width` > 0 also a `lineY` on top, and the area `decorative: true` |
+| a binary or text state drawn as a band (e.g. `transform: "return x === 'on' ? -10 : 0;"`) | an `as: intervals`, `when: 'on'` dataset and a `rect` with `x1: start`, `x2: end`, `y1`/`y2` (`"= -10"`, `"= 0"`, or `y: full`), `inset: 0` (so short intervals do not vanish) |
+| `type: column` | days, hours, months: `barY` with `x: day` / `x: hour` (category axis); several series side by side: `z: series`, `layout: group`; on a time axis: `rect` with `x1: t`, `x2: "= new Date(d.t.getTime() + <period ms>)"`, `y1: "= 0"`, `y2: v` |
+| `curve: smooth` / `straight` / `stepline` | `curve: smooth` / no `curve` / `curve: step` |
+| `color` | `stroke` (line), `fill` (area, bar, `rect`) |
+| `opacity` | `fillOpacity` |
+| `stroke_width` | `strokeWidth` (0 on an area = no `lineY`) |
+| `stroke_dash: 4` | `strokeDasharray: '4 4'` |
+| `unit`, `float_precision` | `unit`, `precision` on the mark |
+| `group_by: {duration, func}` | `resample: {every: duration, func}`; `func`: `avg`, `min`, `max`, `sum`, `first`, `last` (`raw` = no `resample`; `median`, `delta`, `diff`: not available, for `delta` use `statistics` with `stat: change`) |
+| `group_by.fill: last` / `null` / `zero` | `resample.fill: last` (default) / `'null'` / `zero` |
+| `start_with_last`, `extend_to` | drop: history starts from the state at the window start and extends to now (or the window end), with or without `resample` |
+| `transform` | `transform` (an expression in `v`, see rule 4); `null` is a gap, as in ApexCharts |
+| `invert: true` | `transform: -v` |
+| `statistics: {type, period}` | `statistics: entity` (or a list / map, as in `history`; `names` sets `series`), `stat: type`, `period: period` |
+| `statistics.align` | drop (time = period start); irrelevant for `barY` with `x: day` |
+| `data_generator` returning a constant entity state (`[[start, state], [end, state]]`) | `ruleY` with `values: "= [Number(hass.states['entity'].state)]"` |
+| any other `data_generator` | the `definition` escape hatch (rows from `hass.states[…]`), or a `rows` dataset when the data is constant |
+| `offset` of a few minutes (tooltip alignment) | drop |
+| `offset: -1d` and longer (comparison with the past) | a separate dataset with `offset: -1d` (same entity, same `resample` / `transform`) and its own mark and label (`show.offset_in_name` → add the period to the `label`, e.g. "a day earlier") |
+| `show.legend_value`, `in_legend`, `offset_in_name`, `hidden_by_default`, `extremas` | drop; `datalabels` → a `text` mark only on request |
+| `yaxis_id` | see rule 3 |
+
+## Output
+
+For every card return:
+
+1. **YAML** of the new card, complete and ready to paste (the same `grid_options` and `visibility` as the source).
+2. **Differences**: what you changed, dropped or simplified and why, with a proposal for everything marked "not
+   supported yet".
+3. **To check**: what the user should look at live (axis range, colors side by side, the tooltip).
+
+If you can render the dashboard (e.g. a browser with Home Assistant), put the new card next to the old one and compare
+before you answer. Never save to a dashboard without the user's consent.
+
+## Example (verified live)
+
+Before (apexcharts-card, shortened):
+
+```yaml
+type: custom:apexcharts-card
+graph_span: 24h
+header: {show: true, title: Humidity, 24 h, show_states: true}
+yaxis: [{min: '|-5|', max: '|+5|', decimals: 0, align_to: 5}]
+series:
+  - {entity: sensor.bedroom_humidity, name: room, type: area, color: '#60a5fa', unit: '%', float_precision: 0,
+     group_by: {func: avg, duration: 5min}}
+  - entity: input_number.humidity_goal_min
+    name: goal from
+    color: '#9a9ab2'
+    stroke_dash: 4
+    show: {in_header: false}
+    data_generator: return [[start.getTime(), Number(entity.state)], [end.getTime(), Number(entity.state)]];
+```
+
+After:
+
+```yaml
+type: custom:chart-grammar-card
+name: Humidity, 24 h
+span: 24h
+header:
+  - {entity: sensor.bedroom_humidity, name: room, unit: '%', precision: 0}
+data:
+  rh: {history: sensor.bedroom_humidity, resample: {every: 5min, func: avg}}
+marks:
+  - areaY: {data: rh, x: t, y: v, fill: '#60a5fa', gradient: [0.4, 0.02], decorative: true}
+  - lineY: {data: rh, x: t, y: v, stroke: '#60a5fa', label: room, unit: '%', precision: 0}
+  - ruleY: {values: "= [Number(hass.states['input_number.humidity_goal_min'].state)]", stroke: '#9a9ab2',
+      strokeDasharray: '4 4', decorative: true}
+scales:
+  y: {domain: ["= Math.floor((min - 5) / 5) * 5", "= Math.ceil((max + 5) / 5) * 5"], format: {precision: 0}}
+```
+
+Differences: area and line are separate marks (the area has no tooltip); the threshold comes from the entity state
+instead of `data_generator`; one series, so no legend.

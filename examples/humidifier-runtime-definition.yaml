@@ -1,0 +1,34 @@
+# The JS escape hatch: hours per day the humidifier ran this week. YAML has no "total interval length
+# per day", so `definition` sums the 'on' intervals per local day (split at midnight) and draws the bars,
+# a dashed average line and its own tooltip.
+type: custom:chart-grammar-card
+name: Humidifier runtime
+icon: mdi:air-humidifier
+span: {length: 7d, end: day}
+data:
+  running: {history: humidifier.bedroom, as: intervals, when: 'on'}
+definition: |
+  const {barY, ruleY} = tc;
+  const label = new Intl.DateTimeFormat(hass.locale.language, {day: 'numeric', month: 'numeric'});
+  const rows = [];
+  const day = new Date(range.start);
+  day.setHours(0, 0, 0, 0);
+  while (day.getTime() < range.end) {
+    const from = day.getTime();
+    day.setDate(day.getDate() + 1);
+    const to = Math.min(day.getTime(), range.now);
+    const ms = data.running.reduce((sum, r) => sum + Math.max(0, Math.min(to, +r.end) - Math.max(from, +r.start)), 0);
+    rows.push({day: label.format(from), hours: ms / 36e5});
+  }
+  const average = rows.reduce((sum, r) => sum + r.hours, 0) / rows.length;
+  return {
+    marks: [
+      barY(rows, {x: 'day', y: 'hours', fill: '#38bdf8', radius: 4}),
+      ruleY([average], {stroke: '#94a3b8', strokeDasharray: '4 4'}),
+    ],
+    scales: {
+      x: {scale: helpers.scaleBand},
+      y: {scale: helpers.scaleLinear, grid: true, nice: true, axis: {ticks: {format: (v) => fmt(v, 0) + ' h'}}},
+    },
+    tooltip: {use: helpers.tooltip, format: (p) => p.datum.day + ': ' + fmt(p.datum.hours, 1) + ' h'},
+  };

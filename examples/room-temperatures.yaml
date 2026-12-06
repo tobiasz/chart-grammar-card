@@ -1,0 +1,26 @@
+# Four rooms over the last three days as small multiples: one panel per entity, shared axes.
+# The dashed rule marks 21 °C in every panel.
+type: custom:chart-grammar-card
+name: Room temperatures
+icon: mdi:home-thermometer
+span: 3d
+height: 300
+data:
+  rooms:
+    history:
+      - sensor.living_room_temperature
+      - sensor.bedroom_temperature
+      - sensor.kitchen_temperature
+      - sensor.office_temperature
+    resample: 30min
+    names:
+      sensor.living_room_temperature: Living room
+      sensor.bedroom_temperature: Bedroom
+      sensor.kitchen_temperature: Kitchen
+      sensor.office_temperature: Office
+marks:
+  - ruleY: {values: [21], stroke: '#94a3b8', strokeDasharray: '3 3', decorative: true}
+  - lineY: {data: rooms, x: t, y: v, stroke: '#fb923c', curve: smooth, unit: '°C', precision: 1}
+facet: {data: rooms, by: series, columns: 2, gap: 12}
+scales:
+  y: {ticks: 3, format: {precision: 0}}

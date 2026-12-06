@@ -1,0 +1,23 @@
+# Bedroom humidity over the last 24 hours.
+# Blue bands: when the humidifier was running (intervals of the 'on' state, full height).
+# Green zone: the comfort range across the whole width; dashed red rules: too dry / too humid.
+type: custom:chart-grammar-card
+name: Bedroom humidity
+icon: mdi:water-percent
+span: 24h
+height: 200
+header:
+  - {entity: sensor.bedroom_humidity, name: now, precision: 0}
+  - {entity: humidifier.bedroom, attribute: humidity, name: target, unit: '%', precision: 0}
+data:
+  rh: {history: sensor.bedroom_humidity, resample: 10min}
+  running: {history: humidifier.bedroom, as: intervals, when: 'on'}
+  comfort: {rows: [{low: 40, high: 55}]}
+marks:
+  - rect: {data: comfort, x: full, y1: low, y2: high, fill: '#34d399', fillOpacity: 0.1, inset: 0, decorative: true}
+  - rect: {data: running, x1: start, x2: end, y: full, fill: '#38bdf8', fillOpacity: 0.15, inset: 0, decorative: true}
+  - ruleY: {values: [35, 60], stroke: '#f87171', strokeDasharray: '4 4', decorative: true}
+  - lineY: {data: rh, x: t, y: v, stroke: '#38bdf8', curve: smooth, label: humidity, unit: '%', precision: 0}
+  - crosshair: {x: true, y: false}
+scales:
+  y: {domain: [30, 65], nice: false, format: {unit: '%', precision: 0}}

@@ -1,0 +1,14 @@
+# A compact sparkline: no axes (`guides: false`), a gradient area under the line, the live value above.
+type: custom:chart-grammar-card
+name: House power
+icon: mdi:home-lightning-bolt
+span: 24h
+height: 72
+guides: false
+header:
+  - {entity: sensor.house_power, name: now, unit: kW, precision: 2, transform: "v / 1000"}
+data:
+  power: {history: sensor.house_power, resample: 15min, transform: "v / 1000", unit: kW}
+marks:
+  - areaY: {data: power, x: t, y: v, fill: '#8b7cf6', gradient: [0.5, 0], curve: smooth, decorative: true}
+  - lineY: {data: power, x: t, y: v, stroke: '#8b7cf6', strokeWidth: 1.5, curve: smooth, label: house, precision: 2}

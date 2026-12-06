@@ -1,0 +1,19 @@
+# Energy bought from and sold to the grid per day over the last two weeks, side by side.
+# Daily `change` of two energy meters from long-term statistics; the legend comes from the series names,
+# and `focus: group-x` puts both bars of a day in one tooltip.
+type: custom:chart-grammar-card
+name: Grid energy
+icon: mdi:transmission-tower
+span: {length: 14d, end: day}
+focus: group-x
+data:
+  grid:
+    statistics: [sensor.grid_import_energy, sensor.grid_export_energy]
+    period: day
+    stat: change
+    names: {sensor.grid_import_energy: bought, sensor.grid_export_energy: sold}
+marks:
+  - barY: {data: grid, x: day, y: v, z: series, layout: group, radius: 3, unit: kWh, precision: 1}
+color: {domain: [bought, sold], range: ['#60a5fa', '#fbbf24'], legend: true}
+scales:
+  y: {format: {unit: kWh, precision: 0}}

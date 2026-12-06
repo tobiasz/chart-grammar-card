@@ -1,0 +1,33 @@
+# Solar production against house consumption over the last 24 hours (differenceY).
+# Yellow: surplus, solar above the house load; blue: the house draws from the grid.
+# Both sensors report W; `transform` turns them into kW and the tooltip shows both lines.
+type: custom:chart-grammar-card
+name: Solar and house
+icon: mdi:solar-power-variant
+span: 24h
+header:
+  - {entity: sensor.solar_power, name: solar, unit: kW, precision: 2, transform: "v / 1000"}
+  - {entity: sensor.house_power, name: house, unit: kW, precision: 2, transform: "v / 1000"}
+data:
+  power:
+    history: {solar: sensor.solar_power, house: sensor.house_power}
+    resample: {every: 15min, func: avg}
+    transform: "v / 1000"
+    names: {solar: solar, house: house}
+    units: {solar: kW, house: kW}
+marks:
+  - differenceY:
+      data: power
+      x: t
+      y1: house
+      y2: solar
+      positiveFill: '#fbbf24'
+      negativeFill: '#60a5fa'
+      fillOpacity: 0.3
+      stroke: '#f59e0b'
+      comparisonStroke: '#60a5fa'
+      strokeWidth: 1.5
+      precision: 2
+  - crosshair: {x: true, y: false}
+scales:
+  y: {domain: [0, null], format: {unit: kW, precision: 1}}

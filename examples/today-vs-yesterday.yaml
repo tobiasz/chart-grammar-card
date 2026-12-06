@@ -1,0 +1,15 @@
+# Outdoor temperature today, with yesterday laid over the same hours (`offset: -1d` on the dataset).
+# The window starts at midnight, so the rest of today stays empty. Colors and legend come from the labels.
+type: custom:chart-grammar-card
+name: Outdoor, today vs yesterday
+icon: mdi:thermometer
+span: {length: 24h, start: day}
+header:
+  - {entity: sensor.outdoor_temperature, name: now, precision: 1}
+data:
+  today: {history: sensor.outdoor_temperature, resample: 30min}
+  yesterday: {history: sensor.outdoor_temperature, resample: 30min, offset: -1d}
+marks:
+  - lineY: {data: yesterday, x: t, y: v, strokeDasharray: '4 4', curve: smooth, label: yesterday, unit: '°C'}
+  - lineY: {data: today, x: t, y: v, strokeWidth: 2.5, curve: smooth, label: today, unit: '°C'}
+color: {domain: [today, yesterday], range: ['#fb923c', '#94a3b8'], legend: true}

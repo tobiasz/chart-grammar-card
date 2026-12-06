@@ -1,0 +1,273 @@
+# Chart Grammar Card
+
+A Home Assistant dashboard card that exposes the grammar of [TanStack Charts](https://tanstack.com/charts) in YAML.
+Instead of a list of series you describe **datasets** from Home Assistant (history, long-term statistics, intervals
+when something was on, attributes) and **marks** (layers) named and configured exactly as in the TanStack Charts
+documentation: `lineY`, `areaY`, `differenceY`, `barY`, `rect`, `cell`, `ruleY`, `facet`… Whatever YAML does not cover,
+you can write in JS.
+
+![Four example cards in a dark theme: humidity with humidifier bands and a comfort zone, solar versus house power, today versus yesterday, grid energy bought and sold](https://raw.githubusercontent.com/tobiasz/chart-grammar-card/main/docs/images/overview-dark.png)
+
+Status: early (0.3.0). Built on TanStack Charts 1.x (stable API). Not affiliated with TanStack.
+
+Coming from apexcharts-card? [MIGRATION.md](MIGRATION.md) is a guide written for an AI agent that rewrites your cards
+(option mapping tables, what is not supported yet, a worked example).
+
+## Installation
+
+**HACS**: add this repository as a custom repository (category *Dashboard*), install *Chart Grammar Card*, reload the
+browser.
+
+**Manual**: copy `dist/chart-grammar-card.js` to `/config/www/`, then add it under *Settings → Dashboards → ⋮ →
+Resources* as a JavaScript module: `/local/chart-grammar-card.js`.
+
+## Quick start
+
+```yaml
+type: custom:chart-grammar-card
+name: Bedroom humidity
+icon: mdi:water-percent
+span: 24h
+header:
+  - {entity: sensor.bedroom_humidity, name: now, precision: 0}
+data:
+  rh: {history: sensor.bedroom_humidity, resample: 15min}
+  humidifier: {history: humidifier.bedroom, as: intervals, when: 'on'}
+marks:
+  - rect: {data: humidifier, x1: start, x2: end, y: full, fill: '#38bdf8', fillOpacity: 0.13, inset: 0, decorative: true}
+  - ruleY: {values: [40, 55], stroke: '#34d399', strokeDasharray: '4 4'}
+  - lineY: {data: rh, x: t, y: v, stroke: '#38bdf8', curve: smooth, label: humidity, unit: '%', precision: 0}
+  - crosshair: {x: true, y: false}
+```
+
+## Examples
+
+Every file in [`examples/`](examples) is a complete card (tested in CI against a simulated Home Assistant):
+
+| Example | Shows |
+| --- | --- |
+| [humidity-and-humidifier](examples/humidity-and-humidifier.yaml) | a line, on/off intervals as full-height bands, a comfort zone, threshold rules |
+| [solar-vs-house](examples/solar-vs-house.yaml) | `differenceY` between two entities (surplus and shortfall fills) |
+| [today-vs-yesterday](examples/today-vs-yesterday.yaml) | a dataset `offset: -1d` and a legend from labels |
+| [grid-energy-bought-sold](examples/grid-energy-bought-sold.yaml) | daily statistics as grouped bars |
+| [energy-heatmap](examples/energy-heatmap.yaml) | hour × day `cell` heatmap with a continuous color legend |
+| [room-temperatures](examples/room-temperatures.yaml) | small multiples (`facet`) with shared axes |
+| [house-power-sparkline](examples/house-power-sparkline.yaml) | a compact chart without axes |
+| [humidifier-runtime-definition](examples/humidifier-runtime-definition.yaml) | the JS `definition` escape hatch |
+
+![An hourly energy heatmap over four weeks and room temperatures as small multiples, dark theme](https://raw.githubusercontent.com/tobiasz/chart-grammar-card/main/docs/images/heatmap-small-multiples-dark.png)
+
+Colors follow your Home Assistant theme; the same cards in the default light theme:
+
+![The humidity and solar cards in a light theme](https://raw.githubusercontent.com/tobiasz/chart-grammar-card/main/docs/images/light-theme.png)
+
+To see all examples in a browser without Home Assistant: `npm install && npm run build && python3 -m http.server 8765`,
+then open <http://localhost:8765/demo/>.
+
+## Card options
+
+Every option at a glance (each is described below):
+
+```yaml
+type: custom:chart-grammar-card
+name: Power                       # header title (no name and no icon = no header)
+icon: mdi:flash
+icon_color: '#fbbf24'
+span: 24h                         # window ending now (s, min, h, d, w); default 24h
+# span: {length: 30d, end: day}   # up to the end of today (the future part of the axis stays empty)
+#                                 # end/start: minute | hour | day | week (Monday) | month | year
+# span: {length: 24h, start: day, offset: -1d}   # from midnight; offset shifts the whole window ("yesterday")
+height: 200                       # chart height in px; default 180
+refresh: 5min                     # data refresh; default 5 min, at least 10 s; false = only on load and reconnect
+header:                           # live states above the chart
+  - {entity: sensor.house_power, name: now, precision: 1, unit: kW, transform: "v / 1000"}
+data:                             # datasets
+  p: {history: sensor.house_power, transform: v / 1000, resample: 15min}
+marks:                            # layers
+  - lineY: {data: p, x: t, y: v, label: house, unit: kW}
+scales: {y: {domain: [0, null]}}  # axes
+color: {range: ['#8b7cf6']}       # color scale and legend
+# facet: {by: series}             # small multiples
+# tooltip: false                  # or {title: "= x.toLocaleTimeString()"}
+# guides: false                   # no axes at all (sparkline)
+# margin, clip, theme, focus      # passed to TanStack (focus: group-x by default with lines, or nearest)
+```
+
+Whole days and weeks follow the calendar: on a daylight-saving day `span: {length: 1d, start: day}` is 23 or 25 hours
+long, and `24h` / `1d` / `7d` lengths and offsets move by calendar days.
+
+## `data`: datasets
+
+Every key is a dataset name; a mark picks one with `data: name` (without `data` a mark uses the first dataset).
+
+| Source | Rows |
+| --- | --- |
+| `history: sensor.x` | `{t, v, entity, series}` |
+| `history: [sensor.a, sensor.b]` | the same, several entities in one dataset (long rows, `series` = name) |
+| `history: {pv: sensor.a, house: sensor.b}` | wide rows `{t, pv, house}` (usually with `resample`, so times line up) |
+| `history: …` + `as: intervals`, `when: 'on'` | intervals `{start, end, state, entity, series}` while the state matches `when` (text or list) |
+| `statistics: sensor.x` + `period: hour`, `stat: mean` | long-term statistics (`5minute`, `hour`, `day`, `week`, `month`; `mean`, `min`, `max`, `sum`, `state`, `change`); an entity, list or map as in `history` |
+| `rows: [{low: 40, high: 55}]` | literal rows |
+
+Options for every dataset:
+
+- `resample: 15min` or `{every: 30min, func: avg | min | max | sum | first | last, fill: last | 'null' | zero}`:
+  buckets aligned to whole periods; a bucket without state changes takes the previous value (or null / 0).
+- Non-numeric states (`unavailable`) and `null` from `transform` are gaps in the line.
+- A state holds until it changes: raw history continues to now (or the window end), wide rows carry each column's last
+  value, and resample buckets are aligned to local time (hours on the clock, days at midnight, weeks on Monday).
+- `attribute: humidity`: history of an attribute instead of the state.
+- `transform: v / 1000` or `{house: v / 1000}` (per column): a JS expression over the value `v`; `null` drops the
+  point.
+- `filter: v < 20`: an expression over the row (`d`) and value (`v`); false drops the row.
+- Order: `transform`, then `resample`, then `filter`.
+- `names: {sensor.x: Living room}` (or `{column: label}`), `unit`, `units: {column: kW}`: labels and units for the
+  tooltip (by default from the entity).
+- `span: 7d`: a shorter window for this dataset, counted back from where its data ends (now, or the window end).
+- `offset: -1d`: data from a window one day earlier, laid over the current window (row times shifted back), e.g.
+  "today next to yesterday" in one tooltip. Takes a sign and the units of `span` (`-7d`, `+1h`).
+
+Rows with a time `t` also get derived fields: `hour` (0–23), `day` (localized, e.g. "12/6"), `weekday` (localized
+short name) and `date` (local midnight). A heatmap is just `cell: {x: hour, y: day, color: v}`. For `history` and
+`statistics` datasets, a category axis on `day`, `hour` or `weekday` covers the whole window, with or without data:
+24 hours, 7 weekdays from Monday, and a slot for every local day the window touches (`span: {length: 14d, end: day}` =
+14 slots; a rolling `span: 14d` that does not start at midnight touches 15 days). `rows`, `values` and literal data
+keep their own values (first-seen order, numbers ascending).
+
+## `marks`: layers
+
+A list of one-key objects `{markName: options}`. Names and options are those of TanStack Charts (see the
+[mark reference](https://tanstack.com/charts/latest/docs/reference)): `lineY`, `lineX`, `areaY`, `areaX`, `barY`,
+`barX`, `rect`, `cell`, `bandX`, `bandY`, `ruleX`, `ruleY`, `tickX`, `tickY`, `text`, `dot`, `differenceY`,
+`differenceX`, `ridgelineY`, `boxY`, `violinY`, `waffleY`, `hexagon`, `arrow`, `link`, `vector`, `dodgeY`,
+`linearRegressionY` (and their X counterparts), plus the data-less `crosshair` and `frame`.
+
+A channel given as text is a field of the row (`x: t`, `y: v`). Text starting with `=` is a JS expression over the row
+`d`: `y: "= d.v * 100"`, `fill: "= d.v > 50 ? '#f87171' : '#38bdf8'"`. `stroke` and `fill` are always a color (or an
+expression), never a field name.
+
+Card additions (removed before the mark is handed to TanStack):
+
+| Option | Meaning |
+| --- | --- |
+| `data: name` / `values: [24]` | a dataset, or literal rows (e.g. thresholds for `ruleY`) |
+| `values: "= [Number(hass.states['input_number.x'].state)]"` | rows computed on every refresh (`hass`, `range`) |
+| `layout: group` / `{group: {padding: 0.2}}` / `{stack: {…}}` | TanStack `group()` / `stack()`: bars side by side or a configured stack |
+| `curve: smooth` | `linear`, `smooth` (monotone), `step`, `step-before`, `step-middle`, `basis`, `natural`, `catmull-rom`, `monotone-y`; on `lineY`, `lineX`, `areaY`, `areaX`, `link`, `ridgelineY/X`, `violinY/X` (other marks, e.g. `differenceY`, have no curve: an error) |
+| `gradient: true` / `[0.45, 0.02]` | fills `areaY`/`areaX` with a gradient in the `fill`/`stroke` color |
+| `x: full` / `y: full` | a `rect` or band across the whole width / height (e.g. periods when a device ran) |
+| `decorative: true` | no pointer target (backgrounds, bands) |
+| `label`, `unit`, `precision` | label, unit and decimals in the tooltip (`precision: {series name: 2}` per series) |
+| `tooltip: "= …"` / `false` | a custom tooltip line (`d` row, `p` point, `fmt(v, decimals)`), or no line |
+
+Lines, areas, dots and differences get a `z` automatically: the mark's `label`, otherwise the entity name (`series`;
+for wide rows the column name from `names`). With several entities a labelled mark gets `label · series`. When two
+datasets would give the same name (the same entity, once with `offset: -1d`), the dataset name is appended
+(`Outdoor · today`, `Outdoor · yesterday`). Marks on one dataset share it, so an area under a line has one color. The
+shared tooltip lists every line, area and dot series at the hovered time; a series without a point exactly there (raw
+history of several entities) shows its last value before it. Any other mark with a `label` (and no `z` or `color`)
+gets `z` = its label, so without `stroke`/`fill` the color scale paints it and it appears in the legend:
+
+```yaml
+marks:
+  - lineY: {data: t, x: t, y: flow, label: flow}
+  - lineY: {data: t, x: t, y: return, label: return}
+color: {domain: [flow, return], range: ['#fb923c', '#60a5fa'], legend: true}
+```
+
+## `scales`, `color`, `facet`, `tooltip`
+
+```yaml
+scales:
+  x: {type: time}                 # time (local-calendar ticks) | utc | linear | band | point; inferred by default
+  y: {domain: [30, 65], nice: true, grid: true, label: '%', ticks: 5, format: {unit: kW, precision: 0}}
+  # domain: [0, null] (end from the data) or ["= min - 5", "= max + 5"] (min and max of all marks on the axis)
+  # ticks: a count; by default about one per 30 px so `nice` stays tight; default tick labels use the number format
+  # of the user's profile
+  # format: a time pattern ('HH:mm', 'd.MM', 'ddd'), {unit, precision} or an expression "= v.toFixed(1)"
+  # axis: false hides the axis; extra named scales: {channel: y, side: right} + `yScale: name` on a mark
+color:
+  type: continuous                # interpolates between the range colors (hex); without type: categories
+  range: ['#1e1b4b', '#8b7cf6', '#fbbf24']
+  domain: [0, 5]                  # by default from 0 to the maximum
+  precision: 1                    # decimals of the legend values, default 1
+  legend: {label: kWh per hour, format: {unit: kWh, precision: 2}}   # format as in scales: {unit, precision}, a time pattern or "= …"
+facet: {data: rooms, by: series, columns: 3, minWidth: 140, gap: 12, axes: outer}   # shared axes by default
+tooltip:
+  title: "= at('defrost') ? 'Defrosting' : 'Heating ' + fmt(at('hz'), 0) + ' Hz'"
+```
+
+`tooltip.title` receives `x` (the hovered time), `at('dataset')` (the dataset's `v` at that time; `at('dataset',
+'field')` for another field; for intervals the interval row containing `x`, or null) and `points` (`markId` = the
+mark's `id`, `datum`, `xValue`, `yValue`). Marks with `tooltip: false` add no lines, so a title can build the whole
+tooltip.
+
+## JS escape hatch
+
+`definition` is a JS function body that gets the data and the whole TanStack API and returns a spec
+(`{marks, scales, …}`) or a finished definition:
+
+```yaml
+type: custom:chart-grammar-card
+span: 30d
+data: {e: {statistics: sensor.house_power, period: day, stat: mean}}   # mean power of each day, W
+definition: |
+  const {barY, ruleY} = tc;
+  const rows = data.e.map((d) => ({...d, kwh: d.v * 24 / 1000}));
+  return {
+    marks: [barY(rows, {x: 'day', y: 'kwh', fill: '#8b7cf6', radius: 4}), ruleY([30], {stroke: '#f87171'})],
+    scales: {x: {scale: helpers.scaleBand}, y: {scale: helpers.scaleLinear, grid: true}},
+  };
+```
+
+In scope: `data`, `tc` (the whole `@tanstack/charts` module), `helpers` (`scaleTime` (local-time ticks, as
+`type: time`), `scaleUtc`, `scaleLinear`, `scaleBand`, `scalePoint`, `scaleOrdinal`, `d3Curve`, `d3AreaXCurve`,
+`decorative`, `tooltip`), `hass`, `range` (`{start, end, now}`), `fmt` (the number formatter, `fmt(v, decimals)`, as in
+expressions), `theme`. A returned spec without `tooltip` gets the card's tooltip (time heading, `group: value` lines);
+return `tooltip: false` for none or your own `{use: helpers.tooltip, …}`.
+
+Custom marks are registered from another module and used in YAML like any other:
+
+```js
+window.chartGrammarCard.marks.threshold = (rows, opts, { tc }) => tc.ruleY([opts.value], { stroke: '#f87171' });
+```
+
+```yaml
+marks:
+  - threshold: {value: 24}
+```
+
+## Theming
+
+Colors follow the Home Assistant theme (`--primary-text-color`, `--secondary-text-color`, `--divider-color`,
+`--card-background-color`, `--ha-card-*`). A theme can restyle just this card with these variables:
+
+| Variable | Default |
+| --- | --- |
+| `chart-grammar-palette` | TanStack palette (comma-separated colors for series without an explicit color) |
+| `chart-grammar-foreground`, `chart-grammar-muted`, `chart-grammar-grid` | `secondary-text-color`, `divider-color` |
+| `chart-grammar-card-background`, `-card-border-radius`, `-card-border-width`, `-card-box-shadow`, `-card-backdrop-filter` | the `ha-card` defaults |
+| `chart-grammar-icon-background`, `chart-grammar-icon-color` | translucent gray, `primary-text-color` |
+| `chart-grammar-tooltip-background`, `-tooltip-color`, `-tooltip-border`, `-tooltip-border-radius`, `-tooltip-shadow` | card background, text color, divider |
+
+Numbers, times and dates follow the language, number format and time format of the user's Home Assistant profile.
+
+## Security
+
+Expressions (`= …`, `transform`, `filter`, `definition`) are JavaScript from the dashboard configuration and run in
+the browser of everyone who opens the dashboard, as with `EVAL:` in apexcharts-card or config-template-card. Only
+dashboard administrators can change that configuration; do not paste expressions you do not understand.
+
+## Development
+
+```sh
+npm install
+npm test         # node:test, data layer and chart building without a browser
+npm run build    # dist/chart-grammar-card.js (minified, third-party licenses appended)
+npm run dev      # dist/chart-grammar-card-dev.js, element <chart-grammar-card-dev>, next to an installed card
+```
+
+## License
+
+MIT. The built file bundles TanStack Charts (MIT) and d3 modules (ISC); their license texts are appended to
+`dist/chart-grammar-card.js`.

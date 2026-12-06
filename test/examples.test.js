@@ -1,0 +1,165 @@
+// Keeps the documented cards working: every examples/*.yaml and every complete card (a ```yaml block with
+// `type: custom:chart-grammar-card`) in README.md and MIGRATION.md is fetched from the fake Home Assistant,
+// built and laid out as a scene, as the card does in the browser.
+
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { describe, it } from 'node:test';
+import * as tc from '@tanstack/charts';
+import { renderChartSvg } from '@tanstack/charts/svg';
+import { EVENT_SCALAR, SCALAR_STYLE_PLAIN, load, parseEvents } from 'js-yaml';
+import { fetchData } from '../src/data.js';
+import { ChartBuilder } from '../src/spec.js';
+import { chartWindow } from '../src/time.js';
+import { createFakeHass } from './fixtures/fake-hass.js';
+
+const ROOT = new URL('../', import.meta.url);
+const read = (path) => readFileSync(new URL(path, ROOT), 'utf8');
+// A fixed clock: Sunday 2026-12-06, 14:45 in Warsaw (npm test sets TZ=Europe/Warsaw).
+const NOW = Date.parse('2026-12-06T13:45:00Z');
+const CARD = /^type:\s*custom:chart-grammar-card\s*$/m;
+
+// Unquoted yes/no/on/off: booleans for Home Assistant's YAML loader (YAML 1.1, as in PyYAML), text for the UI
+// editor (YAML 1.2). `when: on` would silently never match.
+const ambiguous = (text) => parseEvents(text, {})
+  .filter((e) => e.type === EVENT_SCALAR && e.style === SCALAR_STYLE_PLAIN)
+  .map((e) => text.slice(e.valueStart, e.valueEnd))
+  .filter((v) => /^(yes|no|on|off)$/i.test(v));
+
+const examples = readdirSync(new URL('examples/', ROOT)).filter((f) => f.endsWith('.yaml')).sort();
+
+// ```yaml blocks of a Markdown file that are whole cards, with their line numbers.
+function cardsIn(file) {
+  const out = [];
+  const text = read(file);
+  for (const m of text.matchAll(/^```yaml\n([\s\S]*?)^```/gm)) {
+    if (!CARD.test(m[1])) continue;
+    const line = text.slice(0, m.index).split('\n').length + 1;
+    out.push({ name: `${file}:${line}`, yaml: m[1] });
+  }
+  return out;
+}
+
+const cards = [
+  ...examples.map((f) => ({ name: `examples/${f}`, yaml: read(`examples/${f}`) })),
+  ...cardsIn('README.md'),
+  ...cardsIn('MIGRATION.md'),
+];
+
+async function render(config) {
+  const hass = createFakeHass({ now: NOW });
+  const range = chartWindow(config, NOW);
+  const data = await fetchData(hass, config.data, range);
+  const builder = new ChartBuilder({ config, data, range, hass });
+  const definition = builder.build();
+  const scene = tc.createChartScene(definition, { width: 600, height: 240 });
+  const svg = renderChartSvg(scene, { ariaLabel: config.name || 'chart' });
+  return { hass, data, builder, scene, svg };
+}
+
+describe('documented cards', () => {
+  it('finds the examples and the cards in the docs', () => {
+    assert.ok(examples.length >= 7, `only ${examples.length} examples`);
+    assert.ok(cards.length > examples.length, 'no cards found in README.md / MIGRATION.md');
+  });
+
+  for (const card of cards) {
+    // The "Card options" block in README.md lists every option with placeholders (…): a reference, not a card.
+    const reference = card.yaml.includes('…');
+    it(card.name, { skip: reference && 'option reference with placeholders, not a complete card' }, async () => {
+      const config = load(card.yaml);
+      assert.deepEqual(ambiguous(card.yaml), [], 'quote these: YAML-mode dashboards read them as booleans');
+      assert.equal(config.type, 'custom:chart-grammar-card');
+
+      const { hass, data, builder, scene, svg } = await render(config);
+      assert.match(svg, /^<svg/);
+
+      for (const [key, spec] of Object.entries(config.data || {})) {
+        if (spec.rows) continue;
+        assert.ok(data[key].length > 0, `dataset "${key}" is empty: add its entities to test/fixtures/fake-hass.js`);
+      }
+      for (const h of config.header || []) {
+        assert.ok(hass.states[h.entity], `header entity ${h.entity} is not in test/fixtures/fake-hass.js`);
+      }
+      if (config.definition) return;
+      assert.ok(scene.points.length > 0, 'no points');
+      // Tooltip expressions run on hover only: format a few points so they run here too.
+      if (config.tooltip !== false) {
+        const text = builder._tooltip().formatGroup(scene.points.slice(0, 3));
+        assert.equal(typeof text, 'string');
+      }
+    });
+  }
+});
+
+describe('demo page', () => {
+  it('lists every example', () => {
+    const listed = [...read('demo/demo.js').matchAll(/'([\w-]+\.yaml)'/g)].map((m) => m[1]).sort();
+    assert.deepEqual(listed, examples, 'demo/demo.js EXAMPLES must match examples/*.yaml');
+  });
+});
+
+describe('fake hass', () => {
+  it('is deterministic', async () => {
+    const msg = {
+      type: 'history/history_during_period',
+      start_time: new Date(NOW - 6 * 36e5).toISOString(),
+      end_time: new Date(NOW).toISOString(),
+      entity_ids: ['sensor.house_power', 'humidifier.bedroom'],
+      no_attributes: true,
+    };
+    assert.deepEqual(await createFakeHass({ now: NOW }).callWS(msg), await createFakeHass({ now: NOW }).callWS(msg));
+  });
+
+  it('answers history in the compressed format, starting with the state at start_time', async () => {
+    const hass = createFakeHass({ now: NOW });
+    const start = NOW - 2 * 36e5;
+    const res = await hass.callWS({
+      type: 'history/history_during_period',
+      start_time: new Date(start).toISOString(),
+      end_time: new Date(NOW + 36e5).toISOString(),
+      entity_ids: ['humidifier.bedroom', 'sensor.unknown'],
+      no_attributes: false,
+    });
+    assert.deepEqual(Object.keys(res), ['humidifier.bedroom']);
+    const rows = res['humidifier.bedroom'];
+    assert.equal(rows[0].lu, start / 1000);
+    assert.ok(rows.every((r) => ['on', 'off'].includes(r.s) && typeof r.a.humidity === 'number'));
+    assert.ok(rows.at(-1).lu * 1000 <= NOW, 'no states after now');
+    const bare = await hass.callWS({ type: 'history/history_during_period', start_time: new Date(start).toISOString(), entity_ids: ['sensor.house_power'], no_attributes: true });
+    assert.ok(bare['sensor.house_power'].every((r) => !('a' in r)));
+  });
+
+  it('answers statistics per period with the requested types only', async () => {
+    const hass = createFakeHass({ now: NOW });
+    const day = new Date(NOW);
+    day.setHours(0, 0, 0, 0);
+    const res = await hass.callWS({
+      type: 'recorder/statistics_during_period',
+      start_time: new Date(day.getTime() - 2 * 864e5).toISOString(),
+      end_time: new Date(NOW).toISOString(),
+      statistic_ids: ['sensor.house_energy', 'sensor.outdoor_temperature'],
+      period: 'day',
+      types: ['change', 'mean'],
+    });
+    const energy = res['sensor.house_energy'];
+    assert.equal(energy.length, 3);
+    assert.equal(energy[0].start, day.getTime() - 2 * 864e5);
+    assert.deepEqual(Object.keys(energy[0]).sort(), ['change', 'end', 'start']);
+    assert.deepEqual(Object.keys(res['sensor.outdoor_temperature'][0]).sort(), ['end', 'mean', 'start']);
+    // Hourly changes add up to the day's change.
+    const hours = await hass.callWS({
+      type: 'recorder/statistics_during_period',
+      start_time: new Date(day.getTime() - 864e5).toISOString(),
+      end_time: day.toISOString(),
+      statistic_ids: ['sensor.house_energy'],
+      period: 'hour',
+      types: ['change', 'sum'],
+    });
+    const rows = hours['sensor.house_energy'];
+    assert.equal(rows.length, 24);
+    const total = rows.reduce((s, r) => s + r.change, 0);
+    assert.ok(Math.abs(total - energy[1].change) < 0.01, `${total} vs ${energy[1].change}`);
+    assert.ok(Math.abs(rows[23].sum - rows[22].sum - rows[23].change) < 0.002);
+  });
+});

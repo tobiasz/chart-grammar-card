@@ -1,0 +1,15 @@
+# House energy per hour over the last four weeks: one row per day, one column per hour.
+# Long-term statistics (hourly `change` of an energy meter), so it reaches past the recorder's history.
+type: custom:chart-grammar-card
+name: Energy by hour
+icon: mdi:calendar-clock
+span: {length: 28d, end: day}
+height: 440
+data:
+  energy: {statistics: sensor.house_energy, period: hour, stat: change}
+marks:
+  - cell: {data: energy, x: hour, y: day, color: v, inset: 0.5, precision: 2}
+color:
+  type: continuous
+  range: ['#1e1b4b', '#8b7cf6', '#fbbf24']
+  legend: {label: kWh per hour}
