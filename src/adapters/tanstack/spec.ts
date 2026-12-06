@@ -3,7 +3,7 @@
 import type { ChartColorOptions, ChartFocusMode, ChartGradient } from '@tanstack/charts';
 import { type FocusPreset, markEntry } from '../../domain/config.ts';
 import type { Datasets } from '../../domain/rows.ts';
-import { colorOptions } from './color.ts';
+import { colorOptions, legendStrokes } from './color.ts';
 import type { AnyMark, CardContext, CardTheme } from './context.ts';
 import { buildLayers } from './marks.ts';
 import { buildScales, type PositionScales } from './scales.ts';
@@ -49,7 +49,7 @@ export function buildSpec(ctx: CardContext, data: Datasets, faceted: boolean): B
     ...(c.guides === false ? { guides: false } : {}),
     ...(c.margin !== undefined ? { margin: c.margin } : {}),
   };
-  if (c.color) spec.color = colorOptions(ctx, c.color);
+  if (c.color) spec.color = colorOptions(ctx, c.color, c.color.legend ? legendStrokes(layers.descriptions) : undefined);
   // Lines and areas share one tooltip at the hovered time, unless `focus: nearest`.
   const grouped = !faceted && c.focus !== 'nearest' && (c.marks || []).some((e) => SERIES_MARKS.includes(markEntry(e)?.[0] ?? ''));
   const focus = faceted ? undefined : c.focus ?? (grouped ? 'group-x' : undefined);

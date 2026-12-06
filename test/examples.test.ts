@@ -1,6 +1,7 @@
 // Keeps the documented cards working: every examples/*.yaml and every complete card (a ```yaml block with
 // `type: custom:chart-grammar-card`) in README.md and MIGRATION.md is fetched from the fake Home Assistant,
-// built and laid out as a scene, as the card does in the browser.
+// built and laid out as a scene, as the card does in the browser. Each card's description and table view are made
+// too, and the table holds the value of every tooltip line.
 
 import * as tc from '@tanstack/charts';
 import { renderChartSvg } from '@tanstack/charts/svg';
@@ -8,6 +9,8 @@ import { EVENT_SCALAR, load, parseEvents, SCALAR_STYLE_PLAIN } from 'js-yaml';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
+import { createFormatter } from '../src/adapters/format.ts';
+import type { ChartBuilder } from '../src/adapters/tanstack/chart-builder.ts';
 import type { CardConfig } from '../src/domain/config.ts';
 import { chartWindow } from '../src/domain/time.ts';
 import { createFakeHass, type FakeHistory, type FakeStatistics } from './fixtures/fake-hass.js';
@@ -57,6 +60,33 @@ async function render(config: CardConfig) {
   return { hass, data, builder, scene, svg };
 }
 
+// Every tooltip line "label: value" of a series the table shows (its values as the tooltip writes them: not a mark's
+// own tooltip expression, not values in an axis format) is a value of that series in the table; a line of a value
+// alone (a series without a name) is a value of one of them.
+function tableHoldsTooltipValues(builder: ChartBuilder, points: readonly tc.ChartPoint[]): void {
+  const fmt = createFormatter({ language: 'en' });
+  const values = new Map<string, Set<string>>();
+  for (const s of builder.series()) {
+    if (s.customTooltip || s.axisFormat) continue;
+    const set = values.get(s.label) ?? new Set<string>();
+    for (const e of s.entries) if (e.value != null) set.add(fmt.withUnit(s.format(e.value), s.unit));
+    values.set(s.label, set);
+  }
+  const any = new Set([...values.values()].flatMap((set) => [...set]));
+  const tip = builder.tooltip({ fill: false });
+  let checked = 0;
+  for (const p of points) {
+    for (const line of tip.format(p).split('\n').slice(1)) {
+      const i = line.indexOf(': ');
+      const set = i < 0 ? any : values.get(line.slice(0, i));
+      if (!set) continue;
+      assert.ok(set.has(i < 0 ? line : line.slice(i + 2)), `tooltip line "${line}" is not in the table`);
+      checked += 1;
+    }
+  }
+  assert.ok(checked > 0 || values.size === 0, 'no tooltip line checked');
+}
+
 describe('documented cards', () => {
   it('finds the examples and the cards in the docs', () => {
     assert.ok(examples.length >= 7, `only ${examples.length} examples`);
@@ -81,8 +111,15 @@ describe('documented cards', () => {
       for (const h of config.header || []) {
         assert.ok(hass.states[h.entity ?? ''], `header entity ${h.entity} is not in test/fixtures/fake-hass.js`);
       }
+      const model = builder.table(scene.points);
+      assert.ok(model.rows.length > 0, 'an empty table view');
+      assert.ok(model.rows.every((r) => r.cells.length === model.columns.length - 1), 'a cell per column');
+      const description = builder.description();
+      assert.match(description, /^(Last|Past|Today|Yesterday|This|From)\b[^.]*\./);
       if (config.definition) return;
+      for (const s of builder.series().slice(0, 5)) assert.ok(description.includes(`${s.label}:`), `${s.label} in "${description}"`);
       assert.ok(scene.points.length > 0, 'no points');
+      tableHoldsTooltipValues(builder, scene.points);
       // Tooltip expressions run on hover only: format a few points so they run here too.
       if (config.tooltip !== false) {
         const text = builder.tooltip().formatGroup(scene.points.slice(0, 3));

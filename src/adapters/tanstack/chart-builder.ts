@@ -11,14 +11,17 @@ import { dictionary } from '../../domain/objects.ts';
 import type { Datasets } from '../../domain/rows.ts';
 import type { ChartWindow } from '../../domain/time.ts';
 import type { Formatter } from '../format.ts';
+import { textsFor } from '../texts.ts';
+import { describeChart, type TableModel, tableModel, windowText } from './accessible.ts';
 import { asTanStackOptions, type CardContext, type CardDefinition, type CardTheme } from './context.ts';
+import { type DataSeries, dataSeries, pointSeries } from './data-series.ts';
 import { definitionChart } from './definition.ts';
 import { facetChart } from './facet.ts';
 import { DEFAULT_THEME, HELPERS } from './helpers.ts';
 import { isMidnight, scaleTime, type TimeTickLabel } from './local-time-scale.ts';
 import { scaleLinearLocale } from './scales.ts';
 import { buildSpec, type CardSpec } from './spec.ts';
-import { type AtLookup, atLookup, type CardTooltip, cardTooltip, type TooltipMarks } from './tooltip.ts';
+import { type AtLookup, atLookup, type CardTooltip, cardTooltip, type TooltipMarks, type TooltipPoint } from './tooltip.ts';
 
 export type { CardDefinition } from './context.ts';
 
@@ -45,9 +48,10 @@ export class ChartBuilder {
   /** `helpers` of definitions and custom marks: the card's helpers with its local-time scale. */
   readonly helpers: CardContext['helpers'];
   readonly #ctx: CardContext;
-  // The marks and focus of the last spec built, for tooltip().
+  // The marks and focus of the last spec built, for tooltip(), and their series (description, table).
   #marks: TooltipMarks = { descriptions: dictionary(), order: [] };
   #focus: FocusPreset | undefined;
+  #series: DataSeries[] | null = null;
 
   constructor({ config, data, range, hass, entities, fmt, theme = DEFAULT_THEME, customMarks = {} }: ChartBuilderInput) {
     const longWindow = range.end - range.start > LONG_WINDOW;
@@ -78,6 +82,7 @@ export class ChartBuilder {
   /** The TanStack definition for the whole card. */
   build(): CardDefinition {
     const { config } = this.#ctx;
+    this.#series = null;
     if (config.definition) {
       this.#marks = { descriptions: dictionary(), order: [] };
       // Whatever the dashboard's JS returned: TanStack checks it when mounting.
@@ -97,7 +102,38 @@ export class ChartBuilder {
     const { spec, marks, focus } = buildSpec(this.#ctx, data, false);
     this.#marks = marks;
     this.#focus = focus;
+    this.#series = null;
     return spec;
+  }
+
+  /** The series of the last build, as the tooltip names and writes them (none for a `definition`). */
+  series(): DataSeries[] {
+    this.#series ??= dataSeries(this.#ctx, this.#marks, { fill: this.#focus === 'group-x' });
+    return this.#series;
+  }
+
+  /**
+   * The accessible description of the last build, in the formatter's language: the window, and the series with
+   * their lowest, highest and current values. A `definition` has the window only (its marks are known after layout),
+   * as has a chart whose series cannot be read.
+   */
+  description(): string {
+    const texts = textsFor(this.#ctx.fmt.language);
+    const words = `${windowText(this.#ctx, texts)}.`;
+    if (this.#ctx.config.definition) return words;
+    try {
+      return describeChart(this.#ctx, this.series(), texts);
+    } catch {
+      // A channel expression that fails outside TanStack (it reads TanStack's context): the chart draws anyway.
+      return words;
+    }
+  }
+
+  /** The table view of the last build; a `definition`'s from the points of its scene. */
+  table(points: readonly TooltipPoint[] = []): TableModel {
+    const texts = textsFor(this.#ctx.fmt.language);
+    const series = this.#ctx.config.definition ? pointSeries(this.#ctx, points, texts.value) : this.series();
+    return tableModel(this.#ctx, series, texts);
   }
 
   /** The card's tooltip over the marks of the last build; `fill` defaults to the grouped focus of that build. */

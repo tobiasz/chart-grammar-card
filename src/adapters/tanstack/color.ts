@@ -1,10 +1,15 @@
 // `color:` → the TanStack color scale and legend: categories (domain / range) or a continuous scale interpolating
-// between hex colors.
+// between hex colors. When a line of the legend is dashed, the legend draws every line's swatch as a short line in
+// its own dash, so dashed and solid series differ without their color.
 
 import * as tc from '@tanstack/charts';
-import type { ChartColorOptions, ChartColorScale, ColorLegendOptions } from '@tanstack/charts';
+import type {
+  ChartColorOptions, ChartColorScale, ColorLegendIndicatorRenderContext, ColorLegendOptions, SceneNode,
+} from '@tanstack/charts';
 import type { ColorConfig, LegendConfig } from '../../domain/config.ts';
+import { isExpression } from '../../domain/expression.ts';
 import { asTanStackOptions, type CardContext, formatOf } from './context.ts';
+import type { MarkDescription } from './marks.ts';
 
 const DEFAULT_CONTINUOUS_RANGE = ['#1e1b4b', '#8b7cf6', '#fbbf24'];
 
@@ -39,8 +44,56 @@ export function continuousColor(range: readonly string[], domain?: readonly numb
   };
 }
 
-/** The color options of the chart spec. */
-export function colorOptions(ctx: CardContext, k: ColorConfig): ChartColorOptions {
+/** How a line draws: its dash pattern and width, as written on the mark. */
+export interface LineStroke {
+  dash: string | undefined;
+  width: number | undefined;
+}
+
+/** Marks whose legend swatch is a line. */
+const LINE_MARKS: readonly string[] = ['lineY', 'lineX'];
+// Legend swatches of lines: wide enough for a "4 4" dash to show twice.
+const LINE_SWATCH_WIDTH = 18;
+
+/** The stroke of every legend value (series name) a line mark draws, by value. */
+export function legendStrokes(descriptions: Readonly<Record<string, MarkDescription>>): Map<string, LineStroke> {
+  const out = new Map<string, LineStroke>();
+  for (const desc of Object.values(descriptions)) {
+    if (!LINE_MARKS.includes(desc.name) || desc.o.decorative) continue;
+    const dash = desc.o['strokeDasharray'];
+    const width = desc.o['strokeWidth'];
+    const stroke: LineStroke = {
+      dash: (typeof dash === 'string' && !isExpression(dash)) || typeof dash === 'number' ? String(dash) : undefined,
+      width: typeof width === 'number' && Number.isFinite(width) ? width : undefined,
+    };
+    const values = desc.z ? new Set(desc.rows.map((d) => desc.z?.(d))) : new Set([desc.label]);
+    for (const v of values) if (v != null && !out.has(String(v))) out.set(String(v), stroke);
+  }
+  return out;
+}
+
+// Legend items whose swatches are lines in each series' dash (dots, as by default, for other values).
+function strokeItems(strokes: ReadonlyMap<string, LineStroke>): ColorLegendOptions['items'] {
+  return tc.colorLegendItems({
+    indicator: {
+      width: LINE_SWATCH_WIDTH,
+      render: (value: unknown, c: ColorLegendIndicatorRenderContext): SceneNode => {
+        const { x, y, width, height } = c.bounds;
+        const stroke = strokes.get(String(value));
+        if (!stroke) {
+          return { kind: 'dot', key: `legend-dot:${String(value)}`, x: x + width / 2, y: y + height / 2, radius: Math.min(width, height) / 2, style: { fill: c.color } };
+        }
+        return {
+          kind: 'rule', key: `legend-line:${String(value)}`, x1: x, x2: x + width, y1: y + height / 2, y2: y + height / 2,
+          style: { stroke: c.color, strokeWidth: Math.min(3, stroke.width ?? 2), ...(stroke.dash ? { strokeDasharray: stroke.dash } : {}) },
+        };
+      },
+    },
+  });
+}
+
+/** The color options of the chart spec; `strokes` (legendStrokes) of its line marks. */
+export function colorOptions(ctx: CardContext, k: ColorConfig, strokes: ReadonlyMap<string, LineStroke> = new Map()): ChartColorOptions {
   const out: ChartColorOptions = {};
   const continuous = k.type === 'continuous' || k.type === 'sequential';
   // A continuous domain is numeric: [min, max].
@@ -53,7 +106,8 @@ export function colorOptions(ctx: CardContext, k: ColorConfig): ChartColorOption
     const yaml: LegendConfig = typeof k.legend === 'object' ? k.legend : {};
     const format = formatOf(ctx, yaml.format, undefined) || ((v: unknown) => ctx.num(v, k.precision ?? 1));
     const legend = asTanStackOptions<ColorLegendOptions>({ ...yaml, format });
-    out.legend = continuous ? tc.colorGradientLegend(legend) : tc.colorLegend(legend);
+    const dashed = [...strokes.values()].some((s) => s.dash);
+    out.legend = continuous ? tc.colorGradientLegend(legend) : tc.colorLegend(dashed ? { ...legend, items: strokeItems(strokes) } : legend);
   }
   return out;
 }
