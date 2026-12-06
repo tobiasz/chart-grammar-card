@@ -338,6 +338,105 @@ function checkAccessibility(a: unknown): void {
   if (table !== undefined && typeof table !== 'boolean') throw new Error('accessibility.table: true or false');
 }
 
+// --- Interactions ------------------------------------------------------------------------------------------------
+
+/** What activating a point does (a click, a second tap on the shown moment, Enter): Home Assistant's more-info. */
+export const TAP_ACTIONS = ['more-info', 'none'] as const;
+export type TapAction = (typeof TAP_ACTIONS)[number];
+/** `interactions.zoom`: none, or zoom and pan along the x axis. */
+export const ZOOM_MODES = ['none', 'x'] as const;
+export type ZoomMode = (typeof ZOOM_MODES)[number];
+
+export interface InteractionsConfig {
+  /** Activating a point of a row with an `entity` opens its more-info dialog (default), or nothing does. */
+  tap?: TapAction;
+  /** Activating a point pins its tooltip where `tap` opens nothing (default true). */
+  pin?: boolean;
+  /** `x`: Ctrl/⌘ + wheel or a pinch zooms the x axis, a drag pans, a double click resets (default none). */
+  zoom?: ZoomMode;
+  /** A mouse drag over the plot selects an x range and zooms to it (implies `zoom: x`). */
+  brush?: boolean;
+  /** Cards with the same group name on the page share the hovered x (crosshair and tooltip). */
+  sync?: string | number;
+}
+
+/** `legend:` beside `color.legend`: how the legend behaves. */
+export interface CardLegendConfig {
+  /** A legend item hides and shows its series (default true for a categorical legend). */
+  toggle?: boolean;
+}
+
+/** The interactions with their defaults: one meaning per option. */
+export interface Interactions {
+  tap: TapAction;
+  pin: boolean;
+  /** Zoom along x (`zoom: x`, or implied by `brush`). */
+  zoom: boolean;
+  brush: boolean;
+  /** The sync group, or null. */
+  sync: string | null;
+}
+
+const INTERACTION_OPTIONS: readonly string[] = ['tap', 'pin', 'zoom', 'brush', 'sync'];
+
+/** `interactions:` with its defaults (more-info, pinning, no zoom, no brush, no sync); `brush` implies zoom. */
+export function interactionOptions(config: Pick<CardConfig, 'interactions'>): Interactions {
+  const i: InteractionsConfig = isRecord(config.interactions) ? config.interactions : {};
+  const brush = i.brush === true;
+  const sync = typeof i.sync === 'string' ? i.sync.trim() : typeof i.sync === 'number' && Number.isFinite(i.sync) ? String(i.sync) : '';
+  return {
+    tap: i.tap === 'none' ? 'none' : 'more-info',
+    pin: i.pin !== false,
+    zoom: i.zoom === 'x' || brush,
+    brush,
+    sync: sync || null,
+  };
+}
+
+/** True when the card's legend toggles series: a categorical `color.legend`, unless `legend.toggle: false`. */
+export function legendToggle(config: Pick<CardConfig, 'color' | 'legend'>): boolean {
+  const c = config.color;
+  if (!c || !c.legend || c.type === 'continuous' || c.type === 'sequential') return false;
+  return config.legend?.toggle !== false;
+}
+
+const unknownOptions = (o: Readonly<Record<string, unknown>>, known: readonly string[]): string[] => Object.keys(o).filter((k) => !known.includes(k));
+
+// `interactions:` as written, and the charts zoom cannot work on (small multiples, a JS definition).
+function checkInteractions(config: CardConfig): void {
+  const i: unknown = config.interactions;
+  if (i === undefined || i === null) return;
+  const list = INTERACTION_OPTIONS.join(', ');
+  if (!isRecord(i)) throw new Error(`interactions: expected a mapping (${list})`);
+  const unknown = unknownOptions(i, INTERACTION_OPTIONS);
+  if (unknown.length) throw new Error(`interactions: unknown option ${unknown.map(quote).join(', ')} (${list})`);
+  const { tap, pin, zoom, brush, sync } = i as InteractionsConfig;
+  if (tap !== undefined && !(TAP_ACTIONS as readonly unknown[]).includes(tap)) {
+    throw new Error(`interactions.tap: ${TAP_ACTIONS.join(' or ')}, not ${quote(tap)}`);
+  }
+  if (zoom !== undefined && !(ZOOM_MODES as readonly unknown[]).includes(zoom)) {
+    throw new Error(`interactions.zoom: ${ZOOM_MODES.join(' or ')}, not ${quote(zoom)}`);
+  }
+  if (pin !== undefined && typeof pin !== 'boolean') throw new Error('interactions.pin: true or false');
+  if (brush !== undefined && typeof brush !== 'boolean') throw new Error('interactions.brush: true or false');
+  const named = (typeof sync === 'string' && sync.trim() !== '') || (typeof sync === 'number' && Number.isFinite(sync));
+  if (sync !== undefined && !named) throw new Error('interactions.sync: a group name, e.g. living-room');
+  if (interactionOptions(config).zoom) {
+    const option = brush === true ? 'brush' : 'zoom';
+    if (config.facet) throw new Error(`interactions.${option}: not with facet: (small multiples do not zoom)`);
+    if (config.definition) throw new Error(`interactions.${option}: not with definition: (the card does not build its scales)`);
+  }
+}
+
+// `legend:` as written: a mapping with `toggle`.
+function checkLegend(legend: unknown): void {
+  if (legend === undefined || legend === null) return;
+  if (!isRecord(legend)) throw new Error('legend: expected a mapping (toggle)');
+  const unknown = unknownOptions(legend, ['toggle']);
+  if (unknown.length) throw new Error(`legend: unknown option ${unknown.map(quote).join(', ')} (toggle; the legend itself is color.legend)`);
+  if (legend['toggle'] !== undefined && typeof legend['toggle'] !== 'boolean') throw new Error('legend.toggle: true or false');
+}
+
 // --- The card ----------------------------------------------------------------------------------------------------
 
 export interface CardConfig {
@@ -374,6 +473,10 @@ export interface CardConfig {
   definition?: string;
   /** The accessible description and the table view. */
   accessibility?: AccessibilityConfig;
+  /** Tap, pin, zoom, brush and sync. */
+  interactions?: InteractionsConfig;
+  /** How the legend (`color.legend`) behaves. */
+  legend?: CardLegendConfig;
 }
 
 /**
@@ -389,6 +492,8 @@ export function parseCardConfig(raw: unknown): CardConfig {
   checkDatasets(config.data);
   checkAccessibility(config.accessibility);
   highlightMode(config);
+  checkInteractions(config);
+  checkLegend(config.legend);
   return config;
 }
 
