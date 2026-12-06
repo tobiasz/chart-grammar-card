@@ -82,6 +82,6 @@ export function formatOf<F>(ctx: CardContext, v: FormatConfig | null | undefined
     return (x) => String(f(x, ctx.num));
   }
   if (typeof v === 'string') return ctx.fmt.pattern(v);
-  if (typeof v === 'object') return (x) => `${ctx.num(x, v.precision ?? 1)}${v.unit ? ` ${v.unit}` : ''}`;
+  if (typeof v === 'object') return (x) => ctx.fmt.withUnit(ctx.num(x, v.precision ?? 1), v.unit);
   return fallback;
 }

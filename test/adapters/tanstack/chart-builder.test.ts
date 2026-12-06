@@ -119,6 +119,21 @@ describe('tooltip', () => {
     assert.equal(tooltipAt(builder(config, data), data, at(0)), '00:00\ninside: 20,25 °C\noutside: 30 °C');
   });
 
+  it('writes ° and % without a space in lines, axis ticks and legends, other units with one', () => {
+    const data = { a: series([45, 50]), b: series([270, 280]) };
+    const config: CardConfig = {
+      data: { a: { history: 'sensor.rh', unit: '%' }, b: { history: 'sensor.wind', unit: '°' } },
+      marks: [{ lineY: { data: 'a', x: 't', y: 'v', label: 'humidity' } }, { lineY: { data: 'b', x: 't', y: 'v', label: 'wind', yScale: 'deg' } }],
+      scales: { y: { format: { unit: '%', precision: 0 } }, deg: { channel: 'y', side: 'right', format: { unit: '°', precision: 0 } } },
+    };
+    assert.equal(tooltipAt(builder(config, data), data, at(0)), '00:00\nhumidity: 45%\nwind: 270°');
+    const scene = sceneOf(builder(config, data));
+    assert.ok(ticksOf(scene, 'y').every((l) => /^\d+%$/.test(l)), ticksOf(scene, 'y').join(' '));
+    assert.ok(ticksOf(scene, 'deg').every((l) => /^\d+°$/.test(l)), ticksOf(scene, 'deg').join(' '));
+    const german = builder(config, data, RANGE, { hass: { ...hass, locale: { language: 'de' } } });
+    assert.equal(tooltipAt(german, data, at(0)), '00:00\nhumidity: 45 %\nwind: 270°');
+  });
+
   it('shows both boundaries of a difference', () => {
     const data = { m: [{ t: at(0), pv: 2, house: 1.5 }, { t: at(1), pv: 0, house: 1 }] };
     const config: CardConfig = {

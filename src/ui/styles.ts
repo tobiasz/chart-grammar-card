@@ -24,6 +24,7 @@ export const STYLE = `
   .states { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 28px; padding: 12px 16px 4px; }
   .state b { font-size: 28px; font-weight: 500; letter-spacing: -0.01em; color: var(--primary-text-color); }
   .state i { font-style: normal; font-size: 16px; margin-left: 3px; color: var(--primary-text-color); opacity: .85; }
+  .state i.tight { margin-left: 0; }
   .state span { display: block; font-size: 12px; color: var(--secondary-text-color); }
   .state.failed span { color: var(--error-color, #db4437); }
   .chart { color: var(--primary-text-color); padding: 4px 12px 10px;

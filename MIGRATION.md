@@ -107,7 +107,7 @@ colors, units and header states. README.md describes the target format; read it 
 | `opacity` | `fillOpacity` |
 | `stroke_width` | `strokeWidth` (0 on an area = no `lineY`) |
 | `stroke_dash: 4` | `strokeDasharray: '4 4'` |
-| `unit`, `float_precision` | `unit`, `precision` on the mark |
+| `unit`, `float_precision` | `unit`, `precision` on the mark (the card writes units as Home Assistant does: "21 °C", "45%", "270°"; in your own `"= …"` text write `fmt(v, 0) + '%'`) |
 | `group_by: {duration, func}` | `resample: {every: duration, func}`; `func`: `avg`, `min`, `max`, `sum`, `first`, `last` (`raw` = no `resample`); for meters prefer `statistics` with `stat: change` |
 | `group_by.func: median`, `delta`, `diff` | a `pipeline` step over the raw or resampled rows: `binTimeX: {value: t, interval: hour, outputs: {v: {value: v, reduce: median}}}` (`delta`: `reduce: delta`; `interval`: `minute`, `hour`, `day`, `week`, `month`; the rows carry `x1`/`x2` dates, so `x: x1`); `diff` between neighbours: `rollingWindow: {size: 2, outputs: {diff: {value: v, reduce: delta}}}` |
 | a moving average (`data_generator` or a statistics/filter sensor) | `resample` and `pipeline: [{rollingWindow: {size: 24h, outputs: {avg: {value: v, reduce: mean}}}}]` (`size` a duration at the resample step, or a row count), `y: avg` |

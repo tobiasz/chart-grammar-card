@@ -88,7 +88,10 @@ function showItem(nodes: ItemNodes, h: HeaderItem, st: HassEntity | undefined, h
     }
   }
   nodes.value.textContent = fmt.number(v, config.precision ?? 1);
-  nodes.unit.textContent = config.unit ?? (config.attribute ? undefined : unitOf(st)) ?? '';
+  const unit = config.unit ?? (config.attribute ? undefined : unitOf(st)) ?? '';
+  nodes.unit.textContent = unit;
+  // No gap where Home Assistant writes no space: "21°", "45%".
+  nodes.unit.className = unit && !fmt.unitSpace(unit) ? 'tight' : '';
   const name = config.name || friendlyName(st) || config.entity || '';
   nodes.label.textContent = problem ? [name, problem].filter(Boolean).join(': ') : name;
   nodes.item.className = problem ? 'state failed' : 'state';

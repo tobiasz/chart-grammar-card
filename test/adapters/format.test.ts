@@ -63,4 +63,12 @@ describe('formatter', () => {
     assert.equal(createFormatter({ language: 'en' }).expression.month('2026-11-02T10:00:00Z'), 'Nov 2026');
     for (const v of [null, undefined, 'soon', {}]) assert.equal(fmt.date(v), '–');
   });
+
+  it('writes no space before ° and %, as Home Assistant does, except % in the languages that write one', () => {
+    const en = createFormatter({ language: 'en' });
+    assert.deepEqual([en.withUnit('21', '°C'), en.withUnit('180', '°'), en.withUnit('45', '%'), en.withUnit('2', 'kW'), en.withUnit('2', '')], ['21 °C', '180°', '45%', '2 kW', '2']);
+    for (const language of ['cs', 'de', 'fi', 'fr', 'sk', 'sv']) assert.equal(createFormatter({ language }).withUnit('45', '%'), '45 %', language);
+    for (const language of ['pl', 'nl', 'en-GB', 'de-CH']) assert.equal(createFormatter({ language }).withUnit('45', '%'), '45%', language);
+    assert.equal(createFormatter({ language: 'de' }).withUnit('180', '°'), '180°');
+  });
 });

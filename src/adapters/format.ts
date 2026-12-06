@@ -31,7 +31,16 @@ export interface Formatter {
   pattern(p: string): (d: unknown) => string;
   /** `fmt` in expressions: `number`, with the date helpers. */
   expression: ExpressionFormat;
+  /** The space before a unit, as Home Assistant writes it: none before "°", before "%" only in some languages. */
+  unitSpace(unit: string): string;
+  /** A formatted value and its unit: "21 °C", "180°", "45%" ("45 %" in German); the value alone without a unit. */
+  withUnit(text: string, unit: string | null | undefined): string;
 }
+
+// Home Assistant's blankBeforeUnit and blankBeforePercent (frontend, src/common/translations): no space before "°",
+// before "%" only in these languages, by their exact code. Home Assistant writes a no-break space; the card keeps the
+// plain space it has always written.
+const SPACE_BEFORE_PERCENT: readonly string[] = ['cs', 'de', 'fi', 'fr', 'sk', 'sv'];
 
 // Pattern tokens, longest first.
 const PATTERN_TOKENS = /yyyy|yy|MMMM|MMM|MM|ddd|dd|d|HH|mm/g;
@@ -154,6 +163,12 @@ function buildFormatter(locale: LocaleSettings): Formatter {
     month: withDate((d) => monthFmt.format(d)),
   });
 
+  const unitSpace = (unit: string): string => {
+    if (unit === '°') return '';
+    if (unit === '%') return SPACE_BEFORE_PERCENT.includes(language) ? ' ' : '';
+    return ' ';
+  };
+
   return {
     language,
     number,
@@ -169,5 +184,7 @@ function buildFormatter(locale: LocaleSettings): Formatter {
     dateTime: (d) => `${dayFmt.format(d)} ${timeFmt.format(d)}`,
     pattern,
     expression,
+    unitSpace,
+    withUnit: (text, unit) => (unit ? `${text}${unitSpace(unit)}${unit}` : text),
   };
 }

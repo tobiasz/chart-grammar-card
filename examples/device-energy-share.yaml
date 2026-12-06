@@ -17,7 +17,7 @@ data:
     pipeline:
       - normalize: {value: v, by: date, as: share}
 marks:
-  - barY: {data: devices, x: day, y: share, z: series, inset: 1, tooltip: "= d.series + ': ' + fmt(d.share * 100, 0) + ' %'"}
+  - barY: {data: devices, x: day, y: share, z: series, inset: 1, tooltip: "= d.series + ': ' + fmt(d.share * 100, 0) + '%'"}
 color: {domain: [heat pump, washer, dishwasher, oven], range: ['#f97316', '#60a5fa', '#34d399', '#f472b6'], legend: true}
 scales:
-  y: {domain: [0, 1], format: "= fmt(v * 100, 0) + ' %'"}
+  y: {domain: [0, 1], format: "= fmt(v * 100, 0) + '%'"}

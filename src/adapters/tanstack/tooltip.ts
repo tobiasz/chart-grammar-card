@@ -247,7 +247,7 @@ function markLine(ctx: CardContext, desc: MarkDescription, p: TooltipPoint): str
   const fields = (names: readonly string[]): string[] => names.filter((n) => fieldName(o[n]));
   const withUnit = (field: string | null | undefined, v: unknown): string => {
     const unit = desc.unit ?? (field != null ? meta.units[field] : undefined) ?? meta.unit;
-    return `${ctx.num(v, precision)}${unit ? ` ${unit}` : ''}`;
+    return ctx.fmt.withUnit(ctx.num(v, precision), unit);
   };
   if (desc.name === 'differenceY' || desc.name === 'differenceX') {
     const ends = desc.name === 'differenceY' ? ['y2', 'y1'] : ['x2', 'x1'];

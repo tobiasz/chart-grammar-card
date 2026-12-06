@@ -345,6 +345,19 @@ describe('card: header', () => {
     ]);
   });
 
+  it('puts no gap before ° and %, as Home Assistant writes them, and keeps it for other units', () => {
+    const states: Record<string, HassEntity> = {
+      ...STATES,
+      'sensor.rh': { state: '45', attributes: { unit_of_measurement: '%' } },
+      'sensor.wind_bearing': { state: '270', attributes: { unit_of_measurement: '°' } },
+    };
+    const config: CardConfig = { ...A, header: [{ entity: 'sensor.rh' }, { entity: 'sensor.wind_bearing' }, { entity: 'sensor.t' }] };
+    const units = (c: ChartGrammarCard): string[] => $(c, '.states').children.map((item) => item.children[1]?.className ?? '?');
+    assert.deepEqual(units(card(config, { hass: makeHass({ states }) })), ['tight', 'tight', '']);
+    const german = { ...makeHass({ states }), locale: { language: 'de' } };
+    assert.deepEqual(units(card(config, { hass: german })), ['', 'tight', '']);
+  });
+
   it('a broken transform shows in its item and does not stop the first fetch', async () => {
     const hass = makeHass({ states: STATES });
     const c = card({

@@ -318,7 +318,7 @@ Card additions (removed before the mark is handed to TanStack):
 | `gradient: true` / `[0.45, 0.02]` | fills `areaY`/`areaX` with a gradient in the `fill`/`stroke` color |
 | `x: full` / `y: full` | a `rect` or band across the whole width / height (e.g. periods when a device ran) |
 | `decorative: true` | no pointer target (backgrounds, bands) |
-| `label`, `unit`, `precision` | label, unit and decimals in the tooltip (`precision: {series name: 2}` per series) |
+| `label`, `unit`, `precision` | label, unit and decimals in the tooltip (`precision: {series name: 2}` per series); units are written as Home Assistant writes them (see [Theming](#theming)) |
 | `tooltip: "= …"` / `false` | a custom tooltip line (`d` row, `p` point, [`fmt`](#formats-and-fmt)), or no line |
 
 Lines, areas, dots and differences get a `z` automatically: the mark's `label`, otherwise the entity name (`series`;
@@ -445,7 +445,9 @@ Colors follow the Home Assistant theme (`--primary-text-color`, `--secondary-tex
 | `chart-grammar-icon-background`, `chart-grammar-icon-color` | translucent gray, `primary-text-color` |
 | `chart-grammar-tooltip-background`, `-tooltip-color`, `-tooltip-border`, `-tooltip-border-radius`, `-tooltip-shadow` | card background, text color, divider |
 
-Numbers, times and dates follow the language, number format and time format of the user's Home Assistant profile.
+Numbers, times and dates follow the language, number format and time format of the user's Home Assistant profile. Units
+too, as Home Assistant writes them in the header, the tooltip and `format: {unit}`: "21 °C" and "2 kW" with a space,
+"270°" and "45%" without one ("45 %" in Czech, German, Finnish, French, Slovak and Swedish).
 
 ## Security
 
