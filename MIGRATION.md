@@ -48,7 +48,7 @@ colors, units and header states. README.md describes the target format; read it 
      or `{`, breaks YAML otherwise. Write multi-line expressions as a `|-` block (a newline in JS text is then a plain
      `'\n'`); inside YAML double quotes you would need `\\n`.
    - Order inside a dataset: `transform`, then `resample`, then `filter`, then `pipeline`.
-5. **Leave styling to the card.** Drop options the theme handles: `toolbar`, `zoom`, `animations`, grid and axis
+5. **Leave styling to the card.** Drop options the theme handles: `toolbar`, `animations`, grid and axis
    colors (`grid.*`, `foreColor`, `labels.style`), `tooltip.theme`, `legend.labels.colors`, `datetimeUTC`, `locale`,
    `hours_12`, `cache`, `update_delay` (new states are appended as Home Assistant sends them).
 6. **A color is a constant, not a field.** `stroke` and `fill` take a color (`'#f97316'`) or an expression `"= …"`,
@@ -92,7 +92,10 @@ colors, units and header states. README.md describes the target format; read it 
 | `span.end` / `graph_span` reaching into the future (forecasts, tomorrow's prices) | `span: {length: 48h, start: day}` (today and tomorrow) or `span: {length: 48h, offset: +24h}` (24 h back, 24 h ahead) |
 | `chart_type: scatter` | `dot` |
 | `chart_type: pie`, `donut`, `radialBar` | the `definition` escape hatch, or keep ApexCharts |
-| `brush`, `header_actions`, `color_threshold` on lines | not supported yet; list under "Differences" |
+| `apex_config.chart.zoom.enabled: true`, the toolbar's zoom | `interactions: {zoom: x}` (Ctrl + wheel, pinch, drag to pan, double click resets) |
+| `brush` (a small chart selecting the main chart's range) | `interactions: {brush: true}`: a drag on the chart itself zooms to the range; no second chart. List under "Differences" |
+| tooltips shared between cards | `interactions: {sync: <group>}` on every card of the group |
+| `header_actions`, `color_threshold` on lines | not supported yet; list under "Differences" |
 
 ## Mapping: series
 

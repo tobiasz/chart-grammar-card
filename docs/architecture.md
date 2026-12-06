@@ -23,7 +23,8 @@ src/
   `rowStep`, …). `time.ts` (durations, local calendar periods, the chart window and `windowWords`, the window as words
   describe it, `parseTime` for times in data), `table.ts` (the grid of the table view: series merged into rows by
   key, pivot columns, step-wise fill, the row cap, each series' extent and value now),
-  `rows.ts` (row shapes and derived fields), `states.ts`, `resample.ts` and `intervals.ts` turn recorded states
+  `zoom.ts` (zoom windows on a continuous x axis: zooming around an anchor, panning, brushing, following a window
+  that moved on), `rows.ts` (row shapes and derived fields), `states.ts`, `resample.ts` and `intervals.ts` turn recorded states
   into rows; `lists.ts` turns list items (attributes, forecasts) into rows; `pipeline.ts` resolves the card's
   additions in transform options (accessors, reducer names, durations as row counts, local calendar intervals)
   without TanStack. `expression.ts` is the one place that compiles dashboard JavaScript ("= …" expressions,
@@ -50,12 +51,21 @@ src/
   named scales alike, with `local-time-scale.ts`), `color.ts` and `tooltip.ts`; `facet.ts` and `definition.ts` are the other two paths;
   `data-series.ts` reads the built marks as series (every value as the tooltip writes it, through `pointParts`) and
   `accessible.ts` turns them into the description and the table view's model (`ChartBuilder.description`, `table`);
+  `cursor.ts` is the sync cursor's host extension (TanStack's cursor host, resolving a shared x step-wise) and
+  `legend.ts` the legend of `legend.toggle` (TanStack host control buttons). What the card on screen adds to a build
+  is its `ChartView` (`context.ts`): the zoom window (the x axis `viewport`, `scales.ts`), the series hidden from the
+  legend (their rows are left out in `marks.ts`, the color domain keeps them), the sync cursor (`spec.ts`, with a
+  default x crosshair); `ChartBuilder.entityOf` names a point's entity for more-info;
   `context.ts` holds what every part reads and the two named loose boundaries (`AnyMark`, `asTanStackOptions`).
 - **ui**: `card.ts` is the element's lifecycle (config, hass updates, one fetch at a time, refresh timer, forecast
   subscriptions while attached and connected, rebuilds from the kept recorder answers when a forecast arrives or a
   history, state or list entity changes, throttled, with live history states appended, chart host, its name and
-  description, the table button and view); `header.ts`, `styles.ts`, `theme.ts`, `table-view.ts` and `error-text.ts`
-  are its parts. The
+  description, the table button and view, the zoom window and hidden series that outlive refreshes);
+  `interactions.ts` wires the chart area's browser events (capture phase, before TanStack's host) to `activation.ts`
+  (what a click, a tap or Enter does: more-info, else TanStack's pin) and `gestures.ts` (zoom, pan, brush, pinch,
+  double click, keys; DOM-free); `sync.ts` is the page's registry of sync groups (one TanStack cursor controller per
+  group while its cards' charts are mounted); `header.ts`, `styles.ts`, `theme.ts`, `table-view.ts` and
+  `error-text.ts` are its parts. The
   card composes the layers: it loads datasets with the Home Assistant ports and the TanStack transform runner and
   hands the rows to `ChartBuilder`.
 
@@ -90,6 +100,10 @@ implements. Adapters never import the UI. `test/architecture.test.ts` checks thi
   (`adapters/tanstack/scales.ts`); the switch there is exhaustive, so the compiler points at what is missing.
 - **A curve**: its name in `CURVE_NAMES` and its d3 curve in `CURVES` (`adapters/tanstack/marks.ts`), a record
   over all names.
+- **An interaction option**: its type and check in `InteractionsConfig` / `checkInteractions` and its default in
+  `interactionOptions` (`domain/config.ts`); what it changes in a build goes through `ChartView` (adapters, no DOM),
+  what it does with events into `ui/interactions.ts`, with the decision itself DOM-free (`activation.ts`,
+  `gestures.ts`) so it is tested without a browser.
 - **A text the user sees** (a button label, an announcement): its key in `Texts` and in every language's record
   (`adapters/texts.ts`); the UI reads `textsFor(language)` with the formatter's language. A button in the card's
   corner goes into `.actions` (`ui/styles.ts`), after the error badge.
@@ -99,7 +113,8 @@ implements. Adapters never import the UI. `test/architecture.test.ts` checks thi
 `test/` mirrors `src/`: `domain/`, `application/` (through the Home Assistant adapter over a fake websocket),
 `adapters/` (the forecast subscription races, every pipeline transform on TanStack), `ui/` (the element in a
 minimal DOM, `test/fixtures/dom.ts`, with a recording chart host: fetches, forecast subscriptions, list rebuilds,
-live history, the table view),
+live history, the table view; with `recorder.scenes` the host lays its definition out and resolves pointers, for
+the interactions: more-info, zoom, brush, legend and sync), the zoom gestures and press policy without a DOM,
 `examples.test.ts` (every card in `examples/`, README.md and MIGRATION.md against the fake Home Assistant in
 `test/fixtures/fake-hass.js`, which stays JavaScript for the demo page; each card's description and table view, which
 holds the value of every tooltip line) and `dist.test.ts` (the built bundle in

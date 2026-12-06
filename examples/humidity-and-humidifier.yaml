@@ -1,6 +1,7 @@
 # Bedroom humidity over the last 24 hours.
 # Blue bands: when the humidifier was running (intervals of the 'on' state, full height).
 # Green zone: the comfort range across the whole width; dashed red rules: too dry / too humid.
+# In the `climate` sync group: hovering the rooms card (rooms-zoom-sync) shows the same moment here.
 type: custom:chart-grammar-card
 name: Bedroom humidity
 icon: mdi:water-percent
@@ -21,3 +22,4 @@ marks:
   - crosshair: {x: true, y: false}
 scales:
   y: {domain: [30, 65], nice: false, format: {unit: '%', precision: 0}}
+interactions: {sync: climate}

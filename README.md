@@ -53,6 +53,7 @@ Every file in [`examples/`](examples) is a complete card (tested in CI against a
 | [grid-energy-bought-sold](examples/grid-energy-bought-sold.yaml) | daily statistics as grouped bars |
 | [energy-heatmap](examples/energy-heatmap.yaml) | hour × day `cell` heatmap with a continuous color legend |
 | [room-temperatures](examples/room-temperatures.yaml) | small multiples (`facet`) with shared axes |
+| [rooms-zoom-sync](examples/rooms-zoom-sync.yaml) | [interactions](#interactions): a legend that hides rooms, drag to zoom, a sync group with the humidity card |
 | [house-power-sparkline](examples/house-power-sparkline.yaml) | a compact chart without axes |
 | [humidifier-runtime-definition](examples/humidifier-runtime-definition.yaml) | the JS `definition` escape hatch |
 | [electricity-price](examples/electricity-price.yaml) | hourly prices for today and tomorrow from a list in attributes (`list:`), bars colored by price, a "now" rule |
@@ -108,6 +109,13 @@ color: {range: ['#8b7cf6']}       # color scale and legend
 # facet: {by: series}             # small multiples
 # tooltip: false                  # or {title: "= x.toLocaleTimeString()"}
 # highlight: none                 # focused series stays, the others dim: series (default with 2+ series) | none
+interactions:                     # see Interactions
+  tap: more-info                  # a click on a point opens its entity (default) | none
+  pin: true                       # a click without an entity pins the tooltip (default)
+  zoom: x                         # none (default) | x: Ctrl + wheel, pinch, drag; double click resets
+  brush: false                    # true: a mouse drag zooms to the range (implies zoom: x)
+  sync: climate                   # cards of the same group show the hovered moment together
+legend: {toggle: true}            # legend buttons hide and show series (default with color.legend)
 # guides: false                   # no axes at all (sparkline)
 accessibility:                    # see Accessibility
   description: auto               # the chart in words for screen readers (default); a text of your own; false
@@ -502,6 +510,53 @@ highlight: series   # default when one plot draws two or more series; none (or f
   that size a focus change costs about 8 ms on a slow wall tablet (Chrome, CPU 4× slower), 2 ms on a desktop.
   `highlight: series` highlights larger charts too.
 - Custom marks and `definition` charts are not highlighted.
+- Hovering or focusing a button of the legend (`legend.toggle`) highlights its series too: the other series dim.
+- Cards in a sync group (`interactions.sync`) dim in the card you point at; a card that shows the moment because
+  another card of its group is hovered does not dim its series.
+
+## Interactions
+
+```yaml
+interactions:
+  tap: more-info   # activating a point opens Home Assistant's more-info dialog of its entity (default); none
+  pin: true        # activating a point that opens nothing pins its tooltip (default); false
+  zoom: x          # none (default); x: zoom and pan along the x axis
+  brush: true      # a mouse drag selects a range and zooms to it (implies zoom: x)
+  sync: climate    # cards with the same group name on the page show the same moment
+legend:
+  toggle: true     # with a categorical color.legend (default): its buttons hide and show their series
+```
+
+- **Activating a point**: a click; on a touch screen (no hover there) the first tap shows the tooltip of that moment
+  and a second tap on it activates it; Enter or Space activates the point focused with the arrow keys. With
+  `tap: more-info` a point whose row has an entity opens that entity's more-info dialog: history, statistics, lists,
+  forecasts, `state:` and intervals rows have one, wide rows (`history: {pv: sensor.pv, …}`) the entity of the column
+  the mark draws. Points without one (literal rows, groups of a pipeline) and `tap: none` pin the tooltip instead
+  (`pin: true`): it stays until a click elsewhere or Escape. Before 0.6 a click pinned the tooltip everywhere; write
+  `tap: none` for that.
+- **Zoom** (`zoom: x`): Ctrl + wheel (⌘ + wheel on a Mac), a trackpad pinch or a two-finger pinch zooms at the
+  pointer; a plain wheel scrolls the page, and a vertical swipe still does on a touch screen. While zoomed, a mouse
+  drag, Shift + wheel or a horizontal wheel pans; a double click, a double tap or the button in the card's corner
+  shows the whole window again. Keys: + and − zoom at the focused point, Shift + ← / → pan. While zoomed, a click
+  waits a quarter of a second for a second one (a double click) before it opens more-info.
+  - The zoom stays through refreshes and live updates: a view that reaches the end of the window moves on with it, an
+    earlier one stays where it is. A new config or a reload starts with the whole window.
+  - The y axis keeps the domain of the whole window, so zooming in does not rescale it.
+  - `scales.x.viewport` written in YAML (`{domain: [start, end]}`) is the first view; reset shows the whole window.
+  - It zooms time and number x axes; on categories (bars by day, a heatmap) it does nothing. `facet` and `definition`
+    cannot zoom: a config error.
+- **Brush** (`brush: true`): drag across the plot with the mouse to zoom to that range; Shift + drag pans. On a touch
+  screen, pinch.
+- **Sync** (`sync: climate`): every card of the group on the page (the dashboard on screen) shows the moment hovered,
+  tapped or reached by keyboard in one of them, with its own tooltip, and an x crosshair unless it draws its own
+  `crosshair`. A card over other entities or other steps shows its values at or before that moment (a state holds
+  until it changes), and nothing outside its zoom window. A tooltip pinned in one card pins the moment in all of them,
+  until a click outside them or Escape. A card is in its group while its chart is on screen.
+- **Legend** (`legend.toggle`): the legend is a row of buttons, one per series; pressing one hides its series (lines,
+  tooltip lines, the table column and the description) and pressing it again shows it. Every series keeps its color;
+  the y axis fits the series shown. Hidden series stay hidden through refreshes, not through a reload or a new config.
+  `legend: {toggle: false}` draws the legend as before, without buttons; a gradient legend (`color.type: continuous`)
+  has none.
 
 ## JS escape hatch
 
@@ -551,8 +606,9 @@ English, with their own numbers and dates).
   dataset has no `offset`; after five series it says how many more there are. It is made on every draw (each refresh
   and live update), never on hover. A `definition` is described by its window. Give a text of your own
   (`description: Flow and return of the heat pump`) or none (`description: false`).
-- **Keyboard**: Tab reaches the table button, then the chart; the arrow keys move between points and the tooltip
-  follows (it is read out too). The tooltip adds to what the chart shows: everything in it is in the table.
+- **Keyboard**: Tab reaches the table button (and the reset zoom button while zoomed), then the chart; the arrow keys
+  move between points and the tooltip follows (it is read out too); Enter opens the point's entity
+  ([Interactions](#interactions)), + and − zoom a zoomable chart (its description says so). The tooltip adds to what the chart shows: everything in it is in the table.
 - **Table view** (`accessibility.table: true`, the default): the button in the card's top right corner (over the chart
   when the card has no header, shown on hover and focus) switches the chart area to a table and back; Escape in the
   table brings the chart back. The table has a row per time (per category for bars on a category axis, per bin for a

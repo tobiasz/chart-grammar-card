@@ -1,0 +1,21 @@
+# Three rooms over three days in one chart. The legend's buttons hide and show a room; a mouse drag over the chart
+# zooms to that range (Ctrl + wheel and a pinch zoom too; a double click or the corner button shows all three days
+# again); a click on a line opens the room's sensor. Every card of the `climate` group on the page shows the moment
+# hovered in one of them.
+type: custom:chart-grammar-card
+name: Rooms
+icon: mdi:home-thermometer
+span: 3d
+height: 220
+data:
+  rooms:
+    history: [sensor.living_room_temperature, sensor.bedroom_temperature, sensor.kitchen_temperature]
+    resample: 30min
+    names:
+      sensor.living_room_temperature: Living room
+      sensor.bedroom_temperature: Bedroom
+      sensor.kitchen_temperature: Kitchen
+marks:
+  - lineY: {data: rooms, x: t, y: v, curve: smooth, unit: '°C', precision: 1}
+color: {legend: true}
+interactions: {brush: true, sync: climate}
