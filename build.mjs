@@ -11,7 +11,7 @@ const tag = dev ? process.env.CARD_TAG || `${CARD_TAG}-dev` : null;
 const outfile = dev ? `dist/${CARD_TAG}-dev.js` : `dist/${CARD_TAG}.js`;
 
 const result = await esbuild.build({
-  entryPoints: ['src/card.js'],
+  entryPoints: ['src/index.ts'],
   bundle: true,
   format: 'esm',
   target: 'es2022',

@@ -7,6 +7,7 @@ declare const CARD_TAG_OVERRIDE: string | undefined;
 export const CARD_TAG: string = typeof CARD_TAG_OVERRIDE !== 'undefined' ? CARD_TAG_OVERRIDE : 'chart-grammar-card';
 export const CARD_TITLE = 'Chart Grammar Card';
 export const CARD_DESCRIPTION = 'Layered charts from Home Assistant history and statistics, built on TanStack Charts';
+export const DOCUMENTATION_URL = 'https://github.com/tobiasz/chart-grammar-card';
 // window[GLOBAL_NAME]: {tc, helpers, marks, version} for custom marks and other modules.
 export const GLOBAL_NAME = 'chartGrammarCard';
 // Theme variables: --<prefix>-palette, --<prefix>-card-background, … (see README, "Theming").
