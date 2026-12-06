@@ -98,8 +98,20 @@ const axisFields = (o: MarkOptionsConfig, axis: 'x' | 'y'): string[] => [o[axis]
   .map(fieldName)
   .filter((f): f is string => Boolean(f));
 
+// The axis a category mark lays its categories on: bars in barY sit on x, cells on both.
+function isCategoryAxis(name: string, axis: 'x' | 'y'): boolean {
+  if (name === 'cell') return true;
+  if (name === 'barY' || name === 'bandX' || name === 'tickY') return axis === 'x';
+  if (name === 'barX' || name === 'bandY' || name === 'tickX') return axis === 'y';
+  return false;
+}
+
 function sample(ctx: CardContext, axis: 'x' | 'y', data: Datasets): AxisSample | null {
-  for (const [name, o] of dataMarks(ctx)) {
+  // A category mark on the axis decides first, wherever it is in the list: a band under bars must not turn the
+  // bars' hour axis into a numeric one.
+  const marks = dataMarks(ctx);
+  const ordered = [...marks.filter(([name]) => isCategoryAxis(name, axis)), ...marks.filter(([name]) => !isCategoryAxis(name, axis))];
+  for (const [name, o] of ordered) {
     const field = axisFields(o, axis)[0];
     if (!field) continue;
     const rows = rowsOrNull(ctx, o, data);

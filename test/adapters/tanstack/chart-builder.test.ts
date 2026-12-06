@@ -43,6 +43,16 @@ describe('marks and scales', () => {
     assert.equal(domainOf(scene, 'x').length, 7);
   });
 
+  it('keeps the category axis of bars when another mark on that field comes first', () => {
+    const data = { p: [0, 1, 2].map((hour) => ({ hour, low: 1, high: 3, mean: 2 })) };
+    const marks = [
+      { rect: { data: 'p', x: 'hour', y1: 'low', y2: 'high', decorative: true } },
+      { barY: { data: 'p', x: 'hour', y: 'mean' } },
+    ];
+    const { scene } = build({ data: { p: { rows: [] } }, marks }, data);
+    assert.deepEqual(domainOf(scene, 'x'), [0, 1, 2]);
+  });
+
   it('resolves null and expression domain ends from the data, including thresholds', () => {
     const data = { t: series([40, 43, 41]) };
     const config: CardConfig = {

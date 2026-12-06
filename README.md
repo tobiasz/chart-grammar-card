@@ -193,7 +193,9 @@ data:
   days: {forecast: weather.home, type: daily}
   hours: {forecast: weather.home, type: hourly, fields: {v: temperature}}
 marks:
-  - areaY: {data: days, x: t, y1: templow, y2: temperature, curve: step, fill: '#fb923c', fillOpacity: 0.15, decorative: true}
+  # each day's low–high band, midnight to midnight (daily items often carry noon as their time)
+  - rect: {data: days, x1: date, x2: "= new Date(d.date.getFullYear(), d.date.getMonth(), d.date.getDate() + 1)",
+      y1: templow, y2: temperature, fill: '#fb923c', fillOpacity: 0.15, inset: 0, decorative: true}
   - lineY: {data: hours, x: t, y: v, stroke: '#fb923c', label: temperature, unit: '°C'}
 ```
 
