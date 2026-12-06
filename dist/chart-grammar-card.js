@@ -66,6 +66,8 @@ ${String(e)}`,"definition")}function Bh(e,t,n){let r=[],o=(s,a)=>{a>s.t&&r.push(
   .chart[hidden], .table[hidden] { display: none; }
   /* interactions.zoom: vertical swipes scroll the page, the rest (horizontal, pinch) is the chart's. */
   .chart.zoomable { touch-action: pan-y; }
+  /* A drag pans or brushes: it must not select the axis labels' text on the way. */
+  .chart.zoomable svg.ts-chart { -webkit-user-select: none; user-select: none; }
   .chart.zoomed svg.ts-chart { cursor: grab; }
   .chart.brushable svg.ts-chart { cursor: crosshair; }
   .brush { position: absolute; z-index: 1; pointer-events: none; box-sizing: border-box;
@@ -92,6 +94,9 @@ ${String(e)}`,"definition")}function Bh(e,t,n){let r=[],o=(s,a)=>{a>s.t&&r.push(
     font: 13px/1.4 var(--ha-font-family-body, Roboto, sans-serif); font-variant-numeric: tabular-nums;
     --cell-background: var(${he}-card-background, var(--ha-card-background, var(--card-background-color, #fff))); }
   .table:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: -2px; }
+  /* The chart takes the focus on a click or a drag too: the ring only for the keyboard. */
+  .chart > svg:focus { outline: none; }
+  .chart > svg:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: -2px; border-radius: 4px; }
   .table table { min-width: 100%; border-collapse: separate; border-spacing: 0; }
   .table caption { caption-side: top; text-align: start; padding: 0 0 4px; font-size: 12px;
     color: var(--secondary-text-color); }
