@@ -82,7 +82,11 @@ describe('dataset readers', () => {
       d2: { from: 'd1' },
     });
     const steps = Object.fromEntries(['r', 'raw', 's', 's5', 'sh', 'm', 'l', 'd1', 'd2', 'missing'].map((k) => [k, rowStep(d, k)]));
-    assert.deepEqual(steps, { r: H / 4, raw: null, s: 24 * H, s5: H / 12, sh: H, m: null, l: null, d1: H / 4, d2: H / 4, missing: null });
+    const ms = (n: number): { months: number; ms: number } => ({ months: 0, ms: n });
+    assert.deepEqual(steps, {
+      r: ms(H / 4), raw: null, s: ms(24 * H), s5: ms(H / 12), sh: ms(H), m: { months: 1, ms: 0 }, l: null, d1: ms(H / 4), d2: ms(H / 4), missing: null,
+    });
+    assert.deepEqual(rowStep(data({ q: { history: 'sensor.a', resample: '3mo' } }), 'q'), { months: 3, ms: 0 });
   });
 
   it('lists the entities of list datasets and the forecasts to subscribe to, each once', () => {

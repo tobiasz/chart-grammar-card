@@ -16,7 +16,7 @@ import {
 import { compilePipelineExpression, isExpression } from './expression.ts';
 import { isRecord } from './objects.ts';
 import { bucketGrid } from './resample.ts';
-import { DAY, HOUR, MINUTE, nextPeriod, parseDuration, startOfPeriod, WEEK } from './time.ts';
+import { type CalendarDuration, calendarDuration, DAY, HOUR, MINUTE, WEEK } from './time.ts';
 
 /** Options a transform cannot do without: checked here, so the message names the step. */
 const REQUIRED: Readonly<Record<TransformName, readonly string[]>> = {
@@ -61,7 +61,7 @@ export interface PipelineStep {
 
 /** What step options may depend on: the time between the dataset's rows (resample, statistics period), if fixed. */
 export interface StepContext {
-  rowStep: number | null;
+  rowStep: CalendarDuration | null;
 }
 
 // Options holding a field or an accessor.
@@ -147,15 +147,19 @@ function reducer(name: TransformName, output: string, v: unknown): Reducer {
   throw new Error(`${name}: output "${output}": ${shown} (${OUTPUT_REDUCER_NAMES.join(', ')}, or {quantile: 0.9})`);
 }
 
-// rollingWindow `size`: a row count, or a duration over rows `rowStep` apart (24h of 1h rows = 24 rows).
+// rollingWindow `size`: a row count, or a duration over rows `rowStep` apart (24h of 1h rows = 24 rows, 12mo of
+// monthly rows = 12 rows). Months and days do not divide each other: 1y of daily rows is 365 or 366.
 function rowCount(v: unknown, { rowStep }: StepContext): unknown {
   if (typeof v !== 'string') return v;
-  const ms = parseDuration(v, null);
-  if (ms === null) throw new Error(`rollingWindow: size "${v}" is neither a row count nor a duration (24h)`);
+  const size = calendarDuration(v, null);
+  if (size === null) throw new Error(`rollingWindow: size "${v}" is neither a row count nor a duration (24h)`);
   if (rowStep === null) {
     throw new Error(`rollingWindow: size "${v}" needs rows at a fixed step: give the dataset a \`resample:\`, or a row count`);
   }
-  return Math.max(1, Math.round(ms / rowStep));
+  if (Boolean(size.months) !== Boolean(rowStep.months)) {
+    throw new Error(`rollingWindow: size "${v}" and rows ${rowStep.months ? 'months' : 'days or less'} apart do not divide: give a row count`);
+  }
+  return Math.max(1, Math.round(size.months ? size.months / rowStep.months : size.ms / rowStep.ms));
 }
 
 function intervalOption(v: unknown): CalendarInterval {
@@ -164,17 +168,18 @@ function intervalOption(v: unknown): CalendarInterval {
   return calendarInterval(name);
 }
 
-const GRID_STEP: Readonly<Record<Exclude<IntervalName, 'month'>, number>> = { minute: MINUTE, hour: HOUR, day: DAY, week: WEEK };
+const GRID_STEP: Readonly<Record<IntervalName, CalendarDuration>> = {
+  minute: { months: 0, ms: MINUTE }, hour: { months: 0, ms: HOUR }, day: { months: 0, ms: DAY }, week: { months: 0, ms: WEEK },
+  month: { months: 1, ms: 0 }, year: { months: 12, ms: 0 },
+};
 
 /**
  * A local calendar interval: minutes and hours on the local clock (a +5:30 zone too), days from local midnight
- * (23 or 25 hours on a DST day), weeks from Monday, months from the 1st; the bucket grid of `resample` (and the
- * calendar periods of time.ts for months).
+ * (23 or 25 hours on a DST day), weeks from Monday, months from the 1st, years from 1 January; the bucket grid of
+ * `resample`.
  */
 export function calendarInterval(name: IntervalName): CalendarInterval {
-  const grid = name === 'month'
-    ? { floor: (t: number) => startOfPeriod('month', t), next: (k: number) => nextPeriod('month', k) }
-    : bucketGrid(GRID_STEP[name]);
+  const grid = bucketGrid(GRID_STEP[name]);
   const offset = (t: number, step: number): number => {
     let k = t;
     for (let i = 0; i < step; i += 1) k = grid.next(k);

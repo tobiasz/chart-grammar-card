@@ -285,6 +285,29 @@ describe('derived categories', () => {
   });
 });
 
+describe('months and years', () => {
+  const YEAR = { start: new Date(2026, 0, 1).getTime(), end: new Date(2027, 0, 1).getTime(), now: NOW };
+
+  it('gives a category axis on month or year a slot for every month or year the window touches', () => {
+    const config = (x: string): CardConfig => ({ data: { e: { statistics: 'sensor.t', period: 'month' } }, marks: [{ barY: { x, y: 'v' } }] });
+    const data = { e: [{ month: PL.month(new Date(2026, 10, 1)), year: 2026, v: 1 }] };
+    const months = domainOf(sceneOf(builder(config('month'), data, YEAR)), 'x');
+    assert.equal(months.length, 12);
+    assert.deepEqual([months[0], months[11]], ['sty 2026', 'gru 2026']);
+    // A rolling 12 months that does not start on the 1st touches 13 months.
+    const rolling = { start: new Date(2025, 11, 6, 14, 37).getTime(), end: NOW, now: NOW };
+    assert.equal(domainOf(sceneOf(builder(config('month'), data, rolling)), 'x').length, 13);
+    const years = { start: new Date(2024, 6, 1).getTime(), end: NOW, now: NOW };
+    assert.deepEqual(domainOf(sceneOf(builder(config('year'), data, years)), 'x'), [2024, 2025, 2026]);
+  });
+
+  it('labels the ticks of a time axis that steps by months with the month', () => {
+    const data = { t: [0, 6, 11].map((m) => ({ t: new Date(2026, m, 1), v: m })) };
+    const labels = ticksOf(sceneOf(builder({ data: { t: { statistics: 'sensor.t', period: 'month' } }, marks: [{ lineY: { x: 't', y: 'v' } }] }, data, YEAR)), 'x');
+    assert.deepEqual(labels, ['sty 2026', 'kwi 2026', 'lip 2026', 'paź 2026', 'sty 2027']);
+  });
+});
+
 describe('grouped tooltip with raw history', () => {
   const MIN = 6e4;
   // Two entities changing at different times: no two rows share a time.

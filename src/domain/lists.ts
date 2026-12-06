@@ -2,10 +2,10 @@
 //
 //   fields: {t: start, v: value, price: "= d.value * 100"}   # output field ← item key, or "= expression" over `d`
 //
-// A row holds the mapped fields first, then the fields derived from `t` (hour, day, weekday, date), `entity` and
-// `series`, then every other key of the item unchanged; none of them overwrites an earlier one. `t`, and `start` /
-// `end` when they are mapped, are times (parseTime); a row without a valid time is dropped. Rows are kept when `t`
-// lies in the window, or, with `start` and `end` mapped, when the interval [start, end) overlaps it.
+// A row holds the mapped fields first, then the fields derived from `t` (hour, day, weekday, month, year, date),
+// `entity` and `series`, then every other key of the item unchanged; none of them overwrites an earlier one. `t`,
+// and `start` / `end` when they are mapped, are times (parseTime); a row without a valid time is dropped. Rows are
+// kept when `t` lies in the window, or, with `start` and `end` mapped, when the interval [start, end) overlaps it.
 
 import { compileFieldExpression, isExpression } from './expression.ts';
 import { hasOwn, isRecord, ownValue, setOwn } from './objects.ts';
@@ -48,8 +48,8 @@ export function attributeItems(value: unknown): Item[] {
 
 export interface ItemRowsOptions {
   fields: CompiledFields;
-  /** The dataset's window on the axis; recorded time = axis time + offset (a dataset `offset`). */
-  bounds: { start: number; end: number; offset: number };
+  /** The dataset's window on the axis, and the axis time of a recorded time (a dataset `offset`). */
+  bounds: { start: number; end: number; toAxis: (t: number) => number };
   entity: string;
   series: string;
   /** The dataset `transform` of `v` (null: a gap). */
@@ -70,7 +70,7 @@ export function itemRows(items: readonly Item[], o: ItemRowsOptions): Row[] {
   const time = (field: string, value: unknown): number | null => {
     const t = parseTime(value, previous.get(field));
     if (t !== null) previous.set(field, t);
-    return t === null ? null : t - o.bounds.offset;
+    return t === null ? null : o.bounds.toAxis(t);
   };
   const value = (v: unknown): number | null => {
     const n = numberOrNull(v);

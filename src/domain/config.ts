@@ -7,9 +7,12 @@
 // go to TanStack Charts unchanged.
 
 import { isRecord, ownValue } from './objects.ts';
-import { DAY, HOUR, MINUTE, parseDuration, type PeriodUnit, WEEK } from './time.ts';
+import { type CalendarDuration, calendarDuration, DAY, HOUR, MINUTE, type PeriodUnit, WEEK } from './time.ts';
 
-/** "15min", "24h", "7d": a number and one of s, min (or m), h, d, w. Offsets may be signed: "-1d", "+2h". */
+/**
+ * "15min", "24h", "7d", "12mo", "1y": a number and one of s, min (or m, minutes), h, d, w, mo (calendar months), y
+ * (calendar years). Offsets may be signed: "-1d", "+2h", "-1y".
+ */
 export type Duration = string;
 /** A JavaScript expression from the dashboard. Where a field name is also allowed, an expression starts with "=". */
 export type Expression = string;
@@ -18,7 +21,9 @@ export type Expression = string;
 
 /**
  *   span: 24h                            the last 24 h up to now (default)
+ *   span: 12mo                           the last 12 calendar months up to now
  *   span: {length: 30d, end: day}        up to the end of today
+ *   span: {length: 1y, end: month}       the 12 months up to the end of this month
  *   span: {length: 24h, start: day}      from midnight
  *   span: {…, offset: -1d}               the whole window shifted
  */
@@ -60,8 +65,8 @@ export const OUTPUT_REDUCER_NAMES = ['count', 'sum', 'mean', 'min', 'max', ...RE
 export type ReducerFunctionName = (typeof REDUCER_FUNCTION_NAMES)[number];
 export type OutputReducerName = (typeof OUTPUT_REDUCER_NAMES)[number];
 
-/** Calendar intervals of binTimeX (local time, weeks from Monday). */
-export const INTERVAL_NAMES = ['minute', 'hour', 'day', 'week', 'month'] as const;
+/** Calendar intervals of binTimeX (local time, weeks from Monday, years from 1 January). */
+export const INTERVAL_NAMES = ['minute', 'hour', 'day', 'week', 'month', 'year'] as const;
 export type IntervalName = (typeof INTERVAL_NAMES)[number];
 
 /** A `pipeline:` step: {transformName: options}, options as in TanStack Charts plus the card's additions. */
@@ -449,14 +454,17 @@ export function datasetOrder(datasets: CardConfig['data']): string[] {
 
 const hasDataset = (datasets: CardConfig['data'], key: unknown): boolean => typeof key === 'string' && Boolean(datasets) && Object.hasOwn(datasets ?? {}, key);
 
-// The time between statistics periods; a month has no fixed length.
-const PERIOD_STEP: Readonly<Record<StatisticsPeriod, number | null>> = { '5minute': 5 * MINUTE, hour: HOUR, day: DAY, week: WEEK, month: null };
+// The time between statistics periods (a month by the calendar).
+const PERIOD_STEP: Readonly<Record<StatisticsPeriod, CalendarDuration>> = {
+  '5minute': { months: 0, ms: 5 * MINUTE }, hour: { months: 0, ms: HOUR }, day: { months: 0, ms: DAY },
+  week: { months: 0, ms: WEEK }, month: { months: 1, ms: 0 },
+};
 
 /**
- * The time between a dataset's rows when it is fixed: its `resample` bucket, its statistics period, or that of the
- * dataset it derives from; null otherwise (raw history, lists).
+ * The time between a dataset's rows when it is fixed (on the calendar): its `resample` bucket, its statistics
+ * period, or that of the dataset it derives from; null otherwise (raw history, lists).
  */
-export function rowStep(datasets: CardConfig['data'], key: string): number | null {
+export function rowStep(datasets: CardConfig['data'], key: string): CalendarDuration | null {
   const seen = new Set<string>();
   for (let k: string | undefined = key; k !== undefined && !seen.has(k); ) {
     seen.add(k);
@@ -512,12 +520,13 @@ function isStringList(source: EntitySource): source is readonly string[] {
 }
 
 export interface ResampleOptions {
-  step: number;
+  /** The bucket length: milliseconds (days by the calendar), or calendar months. */
+  step: CalendarDuration;
   func: ReducerName;
   fill: FillMode;
 }
 
-const DEFAULT_RESAMPLE_STEP = 15 * 6e4;
+const DEFAULT_RESAMPLE_STEP: CalendarDuration = { months: 0, ms: 15 * MINUTE };
 
 /**
  * `resample: 15min` or {every, func, fill}: the bucket length (default and fallback 15 min), the reducer (default
@@ -525,9 +534,9 @@ const DEFAULT_RESAMPLE_STEP = 15 * 6e4;
  */
 export function resampleOptions(resample: ResampleConfig): ResampleOptions {
   const o = typeof resample === 'object' && resample !== null ? resample : { every: resample };
-  const step = parseDuration(o.every, null);
+  const step = calendarDuration(o.every, null);
   return {
-    step: step !== null && step > 0 ? step : DEFAULT_RESAMPLE_STEP,
+    step: step !== null && (step.months > 0 || step.ms > 0) ? step : DEFAULT_RESAMPLE_STEP,
     func: reducerName(o.func),
     fill: fillMode('fill' in o ? o.fill : 'last'),
   };

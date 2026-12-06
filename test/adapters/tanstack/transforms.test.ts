@@ -7,6 +7,7 @@ import { tanstackTransforms } from '../../../src/adapters/tanstack/transforms.ts
 import { TRANSFORM_NAMES } from '../../../src/domain/config.ts';
 import { pipelineStep } from '../../../src/domain/pipeline.ts';
 import type { Row } from '../../../src/domain/rows.ts';
+import type { CalendarDuration } from '../../../src/domain/time.ts';
 
 const H = 36e5;
 const local = (y: number, m: number, d: number, h = 0): number => new Date(y, m, d, h).getTime();
@@ -18,7 +19,7 @@ const ROWS: Row[] = ['A', 'B'].flatMap((series, k) => Array.from({ length: 48 },
 }));
 const A = ROWS.filter((r) => r['series'] === 'A');
 
-const run = (entry: unknown, rows: readonly Row[] = A, rowStep: number | null = H): Record<string, unknown>[] =>
+const run = (entry: unknown, rows: readonly Row[] = A, rowStep: CalendarDuration | null = { months: 0, ms: H }): Record<string, unknown>[] =>
   tanstackTransforms.run(pipelineStep(entry, { rowStep }), rows) as Record<string, unknown>[];
 const pick = (rows: readonly Record<string, unknown>[], ...fields: string[]): unknown[][] => rows.map((r) => fields.map((f) => r[f]));
 const covered = new Set<string>();
@@ -79,6 +80,13 @@ describe('pipeline transforms on TanStack', () => {
       assert.equal(hours.length, rows.length);
       assert.ok(hours.every((r) => r['value'] === 1), 'one row per local hour');
     }
+    // Months from the 1st and years from 1 January: one row on the 15th of every month of 2025 and 2026.
+    const months: Row[] = Array.from({ length: 24 }, (_, i) => ({ t: new Date(2025, i, 15, 12), v: i }));
+    const monthly = run({ binTimeX: { value: 't', interval: 'month', outputs: { v: { value: 'v', reduce: 'sum' } } } }, months);
+    assert.deepEqual(monthly.map((r) => (r['x1'] as Date).getTime()), months.map((_, i) => local(2025, i, 1)));
+    const yearly = run({ binTimeX: { value: 't', interval: 'year', outputs: { v: { value: 'v', reduce: 'sum' } } } }, months);
+    assert.deepEqual(pick(yearly, 'v'), [[66], [210]]);
+    assert.deepEqual(yearly.map((r) => [(r['x1'] as Date).getTime(), (r['x2'] as Date).getTime()]), [[local(2025, 0, 1), local(2026, 0, 1)], [local(2026, 0, 1), local(2027, 0, 1)]]);
   });
 
   it('groupBy: a typical day by hour with mean, min, max, quantile, variance and deviation', () => {

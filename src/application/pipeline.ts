@@ -1,7 +1,7 @@
 // A dataset's `pipeline:` over its rows: the steps (domain/pipeline.ts) in order through the TransformRunner port.
 // Rows a step makes with a time `t` (groupBy by {t: date}) get the derived fields they lack (hour, day, weekday,
-// date), so they work on category axes like any other; outputs of those names are kept. An error names the
-// dataset and the step.
+// month, year, date), so they work on category axes like any other; outputs of those names are kept. An error
+// names the dataset and the step.
 
 import { type CardConfig, rowStep } from '../domain/config.ts';
 import { hasOwn } from '../domain/objects.ts';
@@ -9,7 +9,7 @@ import { pipelineSteps, stepError } from '../domain/pipeline.ts';
 import { type DateLabels, type Row, type TimeFields, timeFields } from '../domain/rows.ts';
 import type { TransformRunner } from './ports.ts';
 
-const DERIVED_FIELDS: readonly (keyof TimeFields)[] = ['hour', 'day', 'weekday', 'date'];
+const DERIVED_FIELDS: readonly (keyof TimeFields)[] = ['hour', 'day', 'weekday', 'month', 'year', 'date'];
 
 export interface PipelineContext {
   /** The config's datasets, for the row step of `key` (durations in step options). */

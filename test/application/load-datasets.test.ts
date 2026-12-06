@@ -185,6 +185,44 @@ describe('history', () => {
     assert.equal(d.w[0]?.t.getTime(), T0 + 10 * MIN);
   });
 
+  it('moves a dataset offset by the calendar: yesterday\'s midnight lands on today\'s across a DST change', async () => {
+    for (const [y, m, d] of DST_DATES) {
+      const today = local(y, m, d + 1);
+      const yesterday = local(y, m, d);
+      // States at 01:00 (before the change at 02:00), 06:00 and 12:00 yesterday.
+      const hass = fakeHass({ history: { 'sensor.t': [1, 6, 12].map((h) => ({ s: String(h), lu: sec(local(y, m, d, h)) })) } });
+      const w = await fetchData(hass, { w: { history: 'sensor.t', offset: '-1d' } }, okno(today, local(y, m, d + 2)));
+      assert.equal(timeOf(call(hass, 0)['start_time']), yesterday);
+      assert.deepEqual(w.w.slice(0, 3).map((r) => [r.t.getTime(), r.v]), [1, 6, 12].map((h) => [local(y, m, d + 1, h), h]));
+    }
+  });
+
+  it('takes offsets and resample buckets in months and years, by the calendar', async () => {
+    // Monthly statistics of two years; the window is this year (2026), last year laid over it with offset: -1y.
+    const months = Array.from({ length: 24 }, (_, i) => ({ start: local(2025, i, 1), change: 100 + i }));
+    const hass = fakeHass({ statistics: { 'sensor.e': months } });
+    const range = chartWindow({ span: { length: '1y', start: 'year' } }, local(2026, 11, 6, 12));
+    const d = await fetchData(hass, {
+      now: { statistics: 'sensor.e', period: 'month', stat: 'change' },
+      before: { statistics: 'sensor.e', period: 'month', stat: 'change', offset: '-1y' },
+    }, range);
+    // Last year's window is the whole of 2025; this year's data ends at now.
+    assert.deepEqual([timeOf(call(hass, 0)['start_time']), timeOf(call(hass, 0)['end_time'])], [local(2026, 0, 1), local(2026, 11, 6, 12)]);
+    assert.deepEqual([timeOf(call(hass, 1)['start_time']), timeOf(call(hass, 1)['end_time'])], [local(2025, 0, 1), local(2026, 0, 1)]);
+    assert.deepEqual(d.before.slice(0, 3).map((r) => [r.t.getTime(), r['month'], r['year']]), [
+      [local(2026, 0, 1), 'sty 2026', 2026], [local(2026, 1, 1), 'lut 2026', 2026], [local(2026, 2, 1), 'mar 2026', 2026],
+    ]);
+    // The same month a year apart: January 2025 on January 2026 (this fake answers every period, unfiltered).
+    assert.deepEqual(d.before.slice(0, 12).map((r) => r.v), months.slice(0, 12).map((p) => p.change));
+    assert.equal(d.now.find((r) => +r.t === local(2026, 0, 1))?.v, 112);
+    // History resampled by months: buckets on the 1st, the state held across months without changes.
+    const history = fakeHass({ history: { 'sensor.t': [{ s: '1', lu: sec(local(2025, 10, 20)) }, { s: '3', lu: sec(local(2026, 1, 10)) }] } });
+    const monthly = await fetchData(history, { m: { history: 'sensor.t', resample: { every: '1mo', func: 'max' } } }, okno(local(2025, 11, 1), local(2026, 3, 1), local(2026, 5, 1)));
+    assert.deepEqual(monthly.m.map((r) => [r.t.getMonth(), r.v]), [[11, 1], [0, 1], [1, 3], [2, 3]]);
+    const quarters = await fetchData(history, { q: { history: 'sensor.t', resample: '3mo' } }, okno(local(2025, 9, 1), local(2026, 3, 1), local(2026, 5, 1)));
+    assert.deepEqual(quarters.q.map((r) => r.t.getTime()), [local(2025, 9, 1), local(2026, 0, 1)]);
+  });
+
   it('queries once per offset', async () => {
     const hass = fakeHass({ history: { 'sensor.t': [{ s: '1', lu: sec(T0) }] } });
     await fetchData(hass, { a: { history: 'sensor.t' }, b: { history: 'sensor.t' }, c: { history: 'sensor.t', offset: '-1d' } }, okno(T0, T0 + H));

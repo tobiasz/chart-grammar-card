@@ -15,7 +15,7 @@ import { asTanStackOptions, type CardContext, type CardDefinition, type CardThem
 import { definitionChart } from './definition.ts';
 import { facetChart } from './facet.ts';
 import { DEFAULT_THEME, HELPERS } from './helpers.ts';
-import { isMidnight, scaleTime } from './local-time-scale.ts';
+import { isMidnight, scaleTime, type TimeTickLabel } from './local-time-scale.ts';
 import { scaleLinearLocale } from './scales.ts';
 import { buildSpec, type CardSpec } from './spec.ts';
 import { type AtLookup, atLookup, type CardTooltip, cardTooltip, type TooltipMarks } from './tooltip.ts';
@@ -51,8 +51,13 @@ export class ChartBuilder {
 
   constructor({ config, data, range, hass, entities, fmt, theme = DEFAULT_THEME, customMarks = {} }: ChartBuilderInput) {
     const longWindow = range.end - range.start > LONG_WINDOW;
-    // Time tick labels: times; in long windows the date at midnight ("4.12 12:00 5.12", not "4.12 4.12").
-    const timeTick = (d: Date): string => (isMidnight(d) && longWindow ? fmt.day(d) : fmt.time(d));
+    // Time tick labels: times; in long windows the date at midnight ("4.12 12:00 5.12", not "4.12 4.12"); the
+    // month ("sty 2026") or the year on ticks that step by months or years.
+    const timeTick: TimeTickLabel = (d, unit) => {
+      if (unit === 'year') return String(d.getFullYear());
+      if (unit === 'month') return fmt.month(d);
+      return isMidnight(d) && longWindow ? fmt.day(d) : fmt.time(d);
+    };
     this.helpers = { ...HELPERS, scaleTime: scaleTime(timeTick) };
     this.#ctx = {
       config,
@@ -66,7 +71,6 @@ export class ChartBuilder {
       helpers: this.helpers,
       scaleLinear: scaleLinearLocale(fmt),
       customMarks: customMarks || {},
-      timeTick,
       longWindow,
     };
   }

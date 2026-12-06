@@ -3,7 +3,9 @@
 // arithmetic in the zones with DST.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { addDuration, chartWindow, parseDuration, parseOffset, parseTime } from '../../src/domain/time.ts';
+import {
+  addCalendar, addDuration, addMonths, calendarDuration, calendarOffset, chartWindow, parseDuration, parseTime,
+} from '../../src/domain/time.ts';
 
 const MIN = 6e4;
 const H = 36e5;
@@ -21,10 +23,24 @@ describe('duration parsing', () => {
     assert.equal(parseDuration('nonsense', 42), 42);
   });
   it('parses signed offsets', () => {
-    assert.equal(parseOffset('-1d'), -24 * H);
-    assert.equal(parseOffset('+2h'), 2 * H);
-    assert.equal(parseOffset('30min'), 30 * MIN);
-    assert.equal(parseOffset(undefined), 0);
+    assert.deepEqual(calendarOffset('-1d'), { months: 0, ms: -24 * H });
+    assert.deepEqual(calendarOffset('+2h'), { months: 0, ms: 2 * H });
+    assert.deepEqual(calendarOffset('30min'), { months: 0, ms: 30 * MIN });
+    assert.deepEqual(calendarOffset('-1y'), { months: -12, ms: 0 });
+    assert.deepEqual(calendarOffset(undefined), { months: 0, ms: 0 });
+  });
+
+  it('reads months (mo) and years (y) as calendar months; m stays minutes', () => {
+    assert.deepEqual(calendarDuration('12mo', null), { months: 12, ms: 0 });
+    assert.deepEqual(calendarDuration('1y', null), { months: 12, ms: 0 });
+    assert.deepEqual(calendarDuration('1.5y', null), { months: 18, ms: 0 });
+    assert.equal(calendarDuration('1.5mo', null), null, 'no fraction of a month');
+    assert.equal(calendarDuration('-1y', null), null, 'a duration has no sign');
+    assert.deepEqual(calendarDuration('15m', null), { months: 0, ms: 15 * MIN });
+    assert.deepEqual(calendarDuration('7d', null), { months: 0, ms: 7 * D });
+    // A month has no fixed length in ms.
+    assert.equal(parseDuration('1mo', 42), 42);
+    assert.equal(parseDuration('15m', 0), 15 * MIN);
   });
 });
 
@@ -39,6 +55,32 @@ describe('addDuration', () => {
     }
     assert.equal(addDuration(1000, 0), 1000);
     assert.equal(addDuration(1000, 90 * MIN), 1000 + 90 * MIN);
+  });
+});
+
+describe('calendar months', () => {
+  it('moves by months at the same local time, to the last day of a shorter month', () => {
+    assert.equal(addMonths(local(2026, 11, 6, 14, 30), -1), local(2026, 10, 6, 14, 30));
+    assert.equal(addMonths(local(2026, 2, 31, 8), -1), local(2026, 1, 28, 8));
+    assert.equal(addMonths(local(2024, 1, 29), 12), local(2025, 1, 28));
+    assert.equal(addMonths(local(2026, 0, 31), 1), local(2026, 1, 28));
+    assert.equal(addMonths(local(2026, 11, 15), 2), local(2027, 1, 15));
+    // Across DST changes the wall-clock time stays.
+    for (const [y, m, d] of DST_DATES) assert.equal(addMonths(local(y, m, d, 12), 1), local(y, m + 1, d, 12));
+    assert.equal(addCalendar(local(2026, 11, 6), { months: 12, ms: 0 }, -1), local(2025, 11, 6));
+    assert.equal(addCalendar(local(2026, 11, 6), { months: 0, ms: D }), local(2026, 11, 7));
+  });
+
+  it('spans and offsets in months and years', () => {
+    const now = local(2026, 11, 6, 14, 30);
+    const rolling = chartWindow({ span: '12mo' }, now);
+    assert.deepEqual([rolling.start, rolling.end], [local(2025, 11, 6, 14, 30), now]);
+    const year = chartWindow({ span: { length: '1y', end: 'month' } }, now);
+    assert.deepEqual([year.start, year.end], [local(2026, 0, 1), local(2027, 0, 1)]);
+    const lastYear = chartWindow({ span: { length: '1y', start: 'year', offset: '-1y' } }, now);
+    assert.deepEqual([lastYear.start, lastYear.end], [local(2025, 0, 1), local(2026, 0, 1)]);
+    const quarter = chartWindow({ span: { length: '3mo', end: 'month' } }, now);
+    assert.deepEqual([quarter.start, quarter.end], [local(2026, 9, 1), local(2027, 0, 1)]);
   });
 });
 

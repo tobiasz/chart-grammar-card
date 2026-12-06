@@ -1,9 +1,9 @@
 // Resampling: numeric points into buckets on the local clock (hours on :00, days at local midnight, weeks from
-// Monday), with states held across buckets that have no changes.
+// Monday, months on the 1st), with states held across buckets that have no changes.
 
 import type { FillMode, ReducerName } from './config.ts';
 import type { Point } from './states.ts';
-import { DAY, HOUR } from './time.ts';
+import { type CalendarDuration, DAY, HOUR } from './time.ts';
 
 // Loops, not Math.min(...a): spreading ~125k values overflows the call stack.
 function extreme(a: readonly number[], better: (x: number, m: number) => boolean): number | undefined {
@@ -37,7 +37,9 @@ export interface BucketGrid {
 }
 
 /**
- * Bucket boundaries on the local clock for a bucket length `step` (ms):
+ * Bucket boundaries on the local clock for a bucket length `step`:
+ *   - calendar months: the 1st of every month, or of every n-th month counted from January (3mo: quarters, 1y:
+ *     years);
  *   - whole days: local midnights by the calendar (a day can be 23 or 25 h), counted from 1970-01-01; whole weeks
  *     start on Monday;
  *   - steps that divide an hour (1min, 15min, 1h): a fixed grid aligned to the local clock (a time zone at +5:30
@@ -46,7 +48,8 @@ export interface BucketGrid {
  *     midnight, restarting every day (6h on a DST day is 00:00, 06:00, 12:00, 18:00, one bucket being 5 or 7 h);
  *   - anything else (36h): a fixed grid aligned to local time.
  */
-export function bucketGrid(step: number): BucketGrid {
+export function bucketGrid({ months, ms: step }: CalendarDuration): BucketGrid {
+  if (months > 0) return monthGrid(months);
   if (step % DAY === 0) return dayGrid(step / DAY);
   if (step >= DAY || HOUR % step === 0) return fixedGrid(step);
   return wallClockGrid(step);
@@ -63,6 +66,21 @@ function dayGrid(days: number): BucketGrid {
     next(k) {
       const d = new Date(k);
       return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days).getTime();
+    },
+  };
+}
+
+function monthGrid(months: number): BucketGrid {
+  return {
+    floor(t) {
+      const d = new Date(t);
+      const index = d.getFullYear() * 12 + d.getMonth();
+      const first = index - mod(index, months);
+      return new Date(Math.floor(first / 12), mod(first, 12), 1).getTime();
+    },
+    next(k) {
+      const d = new Date(k);
+      return new Date(d.getFullYear(), d.getMonth() + months, 1).getTime();
     },
   };
 }
@@ -104,12 +122,12 @@ export interface ResampleWindow {
 }
 
 /**
- * Points (sorted by time) into buckets of `step` ms aligned to local periods (see bucketGrid), from the bucket
+ * Points (sorted by time) into buckets of `step` aligned to local periods (see bucketGrid), from the bucket
  * containing `start` up to `end` (exclusive unless `live`). A bucket's value is `func` over its numbers; a bucket
  * with only nulls is null. A bucket without points takes the state at the end of the previous one (fill: last,
  * because in Home Assistant history no change means unchanged), or null / 0 (fill: null / zero).
  */
-export function resample(points: readonly Point[], step: number, func: ReducerName, { start, end, fill, live }: ResampleWindow): Point[] {
+export function resample(points: readonly Point[], step: CalendarDuration, func: ReducerName, { start, end, fill, live }: ResampleWindow): Point[] {
   const reduce = REDUCERS[func];
   const grid = bucketGrid(step);
   const out: Point[] = [];

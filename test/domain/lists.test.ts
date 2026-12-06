@@ -12,7 +12,8 @@ const PL = createFormatter({ language: 'pl' });
 const local = (y: number, m: number, d: number, h = 0, min = 0): number => new Date(y, m, d, h, min).getTime();
 // The window: Sunday 2026-12-06 from midnight, 48 h (today and tomorrow).
 const START = local(2026, 11, 6);
-const WINDOW = { start: START, end: START + 48 * H, offset: 0 };
+const same = (t: number): number => t;
+const WINDOW = { start: START, end: START + 48 * H, toAxis: same };
 const iso = (t: number): string => new Date(t).toISOString();
 
 function rows(items: readonly Item[], o: Partial<ItemRowsOptions> & { fields?: ItemRowsOptions['fields'] } = {}) {
@@ -43,13 +44,14 @@ describe('itemRows', () => {
   it('maps fields first, then derived fields, entity and series, then the other keys unchanged', () => {
     const start = START + 10 * H;
     const [row] = rows([{ start: iso(start), end: iso(start + H), value: 0.25, area: 'PL' }]);
-    assert.deepEqual(Object.keys(row ?? {}), ['t', 'v', 'hour', 'day', 'weekday', 'date', 'entity', 'series', 'start', 'end', 'value', 'area']);
+    assert.deepEqual(Object.keys(row ?? {}), ['t', 'v', 'hour', 'day', 'weekday', 'month', 'year', 'date', 'entity', 'series', 'start', 'end', 'value', 'area']);
     assert.ok(row?.['t'] instanceof Date);
     assert.equal((row?.['t'] as Date).getTime(), start);
     assert.equal(row?.['v'], 0.25);
     assert.equal(row?.['hour'], 10);
     assert.equal(row?.['day'], '6.12');
     assert.equal(row?.['weekday'], 'niedz.');
+    assert.deepEqual([row?.['month'], row?.['year']], ['gru 2026', 2026]);
     assert.equal((row?.['date'] as Date).getTime(), START);
     assert.deepEqual([row?.['entity'], row?.['series']], ['sensor.price', 'Price']);
     // Not mapped: copied as they are (start stays text, only a mapped start is a time).
@@ -94,13 +96,13 @@ describe('itemRows', () => {
     assert.deepEqual(rows(items).map((r) => r['v']), [0, 10, 47, 48], 'by t, both ends included');
     const intervals = compileFields({ t: 'start', start: 'start', end: 'end', v: 'value' });
     assert.deepEqual(rows(items, { fields: intervals }).map((r) => r['v']), [0, 10, 47], '[start, end) overlaps the window');
-    const halfHour = { start: START - H / 2, end: START + 47.5 * H, offset: 0 };
+    const halfHour = { start: START - H / 2, end: START + 47.5 * H, toAxis: same };
     assert.deepEqual(rows(items, { fields: intervals, bounds: halfHour }).map((r) => r['v']), [-1, 0, 10, 47]);
   });
 
-  it('shifts recorded times by the dataset offset and sorts by t', () => {
+  it('maps recorded times onto the axis (a dataset offset) and sorts by t', () => {
     const items = [{ start: iso(START - 23 * H), value: 2 }, { start: iso(START - 24 * H), value: 1 }];
-    const out = rows(items, { bounds: { ...WINDOW, offset: -24 * H } });
+    const out = rows(items, { bounds: { ...WINDOW, toAxis: (t) => t + 24 * H } });
     assert.deepEqual(out.map((r) => [((r['t'] as Date).getTime() - START) / H, r['v']]), [[0, 1], [1, 2]]);
   });
 
@@ -138,7 +140,7 @@ describe('itemRows', () => {
         const x = new Date(t);
         return { dtime: `${y}-${pad(m + 1)}-${pad(d)} ${pad(x.getHours())}:${pad(x.getMinutes())}:00`, price: i };
       });
-      const out = rows(items, { fields: compileFields({ t: 'dtime', v: 'price' }), bounds: { start: local(y, m, d), end: local(y, m, d + 1), offset: 0 } });
+      const out = rows(items, { fields: compileFields({ t: 'dtime', v: 'price' }), bounds: { start: local(y, m, d), end: local(y, m, d + 1), toAxis: same } });
       assert.deepEqual(out.map((r) => (r['t'] as Date).getTime()), instants.filter((t) => t <= local(y, m, d + 1)));
       assert.deepEqual(out.map((r) => r['v']), instants.map((_, i) => i));
     }

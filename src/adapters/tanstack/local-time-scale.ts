@@ -1,11 +1,14 @@
 // Local-time scale: the elapsed-time mapping of TanStack's compact scaleUtc (time-zone independent), with ticks
-// and `nice` on the local calendar: hours aligned to local midnight, days at local midnight, weeks on Monday.
+// and `nice` on the local calendar: hours aligned to local midnight, days at local midnight, weeks on Monday,
+// months on the 1st. Tick labels know the unit the ticks step by, so month ticks read "gru 2026", not "1.12".
 // (TanStack's scaleUtc follows the UTC calendar: in Warsaw a 24 h axis gets 01:00, 07:00… and never 00:00.)
 
 import { scaleUtc, type UtcScale } from '@tanstack/charts/scales/time';
 import { createFormatter } from '../format.ts';
 
-type TimeUnit = 'millisecond' | 'second' | 'minute' | 'hour' | 'day' | 'week' | 'month' | 'year';
+export type TimeUnit = 'millisecond' | 'second' | 'minute' | 'hour' | 'day' | 'week' | 'month' | 'year';
+/** A tick label: the tick, and the unit the axis ticks step by (undefined for a single tick). */
+export type TimeTickLabel = (d: Date, unit?: TimeUnit) => string;
 type CalendarUnit = Exclude<TimeUnit, 'millisecond'>;
 /** A tick step: every `step` units. */
 type TimeInterval = readonly [unit: TimeUnit, step: number];
@@ -125,17 +128,20 @@ function ceilTime(t: number, interval: TimeInterval): number {
 
 export const isMidnight = (d: Date): boolean => d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0;
 
-// The default tick label without a card: the date at midnight, else the time (English).
-function defaultLabel(d: Date): string {
+// The default tick label without a card (English): the month or year on such ticks, the date at midnight, else
+// the time.
+function defaultLabel(d: Date, unit?: TimeUnit): string {
   const f = createFormatter();
+  if (unit === 'year') return String(d.getFullYear());
+  if (unit === 'month') return f.month(d);
   return isMidnight(d) ? f.day(d) : f.time(d);
 }
 
 /** A scale factory: TanStack infers the domain from the data when given a factory rather than an instance. */
 export type TimeScaleFactory = () => UtcScale;
 
-// scaleUtc with local ticks, local `nice` and `format` as its tick labels; copies keep all three.
-function localScale(s: UtcScale, label: (d: Date) => string): UtcScale {
+// scaleUtc with local ticks, local `nice` and `label` as its tick labels; copies keep all three.
+function localScale(s: UtcScale, label: TimeTickLabel): UtcScale {
   const copy = s.copy;
   const extent = (): [lo: number, hi: number, reversed: boolean] => {
     const [from, to] = s.domain();
@@ -158,13 +164,17 @@ function localScale(s: UtcScale, label: (d: Date) => string): UtcScale {
       s.domain(reversed ? [b, a] : [a, b]);
       return s;
     },
-    tickFormat: () => label,
+    tickFormat(count = 10): (d: Date) => string {
+      const [lo, hi] = extent();
+      const unit = timeInterval(lo, hi, count)?.[0];
+      return (d) => label(d, unit);
+    },
     copy: () => localScale(copy(), label),
   });
 }
 
 /** The local-time scale factory (TanStack scale contract); `format` labels its ticks. */
-export function scaleTime(format?: (d: Date) => string): TimeScaleFactory {
+export function scaleTime(format?: TimeTickLabel): TimeScaleFactory {
   const label = format || defaultLabel;
   return () => localScale(scaleUtc(), label);
 }

@@ -14,6 +14,7 @@ import {
 import { compileChartExpression, isExpression } from '../../domain/expression.ts';
 import { ownValue } from '../../domain/objects.ts';
 import type { Datasets } from '../../domain/rows.ts';
+import { type ChartWindow, nextPeriod, startOfPeriod } from '../../domain/time.ts';
 import type { Formatter } from '../format.ts';
 import { asTanStackOptions, type CardContext, channel, formatOf } from './context.ts';
 import { defaultDataset, fieldName, fieldValue, markDatasetKey, markRows, rowAccessor } from './mark-data.ts';
@@ -161,8 +162,9 @@ function axisValues(ctx: CardContext, axis: 'x' | 'y', data: Datasets): number[]
 }
 
 // Full category domain for the derived fields of fetched rows (history / statistics): every hour, every weekday
-// from Monday, every local day the window touches (a rolling 7 d window that does not start at midnight touches
-// 8 days), with or without data. Fields of `rows` / `values` / literal data are the user's own values.
+// from Monday, every local day, month and year the window touches (a rolling 7 d window that does not start at
+// midnight touches 8 days, a rolling 12 months 13 months), with or without data. Fields of `rows` / `values` /
+// literal data are the user's own values.
 function derivedDomain(ctx: CardContext, { key, field }: AxisSample): unknown[] | null {
   if (!isFetchedDataset(ctx.config.data, key)) return null;
   if (field === 'hour') return [...Array(24).keys()];
@@ -170,14 +172,17 @@ function derivedDomain(ctx: CardContext, { key, field }: AxisSample): unknown[] 
     // 2024-01-01 was a Monday: weeks start on Monday.
     return [...Array(7).keys()].map((i) => ctx.fmt.weekday(new Date(2024, 0, 1 + i, 12)));
   }
-  if (field === 'day') {
-    const out: string[] = [];
-    const d = new Date(ctx.range.start);
-    d.setHours(0, 0, 0, 0);
-    for (; d.getTime() < ctx.range.end; d.setDate(d.getDate() + 1)) out.push(ctx.fmt.day(d));
-    return out;
-  }
+  if (field === 'day') return periods(ctx.range, 'day', (d) => ctx.fmt.day(d));
+  if (field === 'month') return periods(ctx.range, 'month', (d) => ctx.fmt.month(d));
+  if (field === 'year') return periods(ctx.range, 'year', (d) => d.getFullYear());
   return null;
+}
+
+// A label per local period (day, month, year) the window touches, in order.
+function periods<T>({ start, end }: ChartWindow, unit: 'day' | 'month' | 'year', label: (d: Date) => T): T[] {
+  const out: T[] = [];
+  for (let t = startOfPeriod(unit, start); t < end; t = nextPeriod(unit, t)) out.push(label(new Date(t)));
+  return out;
 }
 
 // `domain: [0, null]` (end from the data) or `["= min - 5", "= max + 5"]` (expressions over the data extent).
@@ -313,8 +318,8 @@ function niceOption(ctx: CardContext, s: ScaleConfig, axis: ChartPositionScaleOp
   return true;
 }
 
-// Axis presentation: the YAML `axis` with the card's tick options (count, format, default time labels, y spacing),
-// the label and "= …" tick label options.
+// Axis presentation: the YAML `axis` with the card's tick options (count, format, y spacing), the label and "= …"
+// tick label options. Time axes label their ticks through the local-time scale (it knows the tick unit).
 function axisOptions(ctx: CardContext, s: ScaleConfig, type: ScaleType, channelName: 'x' | 'y'): ChartPositionScaleOptions['axis'] {
   if (s.axis === false) return false;
   const a: Record<string, unknown> = typeof s.axis === 'object' && s.axis ? { ...s.axis } : {};
@@ -328,7 +333,6 @@ function axisOptions(ctx: CardContext, s: ScaleConfig, type: ScaleType, channelN
   const format = formatOf(ctx, yamlTicks.format ?? s.format, null);
   if (format) ticks['format'] = format;
   else delete ticks['format'];
-  if (type === 'time' && !ticks['format']) ticks['format'] = ctx.timeTick;
   // Denser y ticks than TanStack's default, so `nice` rounds to a tight domain (see Y_TICK_SPACING).
   if (channelName === 'y' && type === 'linear' && (s.nice === undefined || s.nice === true) && !authoredTicks(s)) {
     ticks['spacing'] = Y_TICK_SPACING;

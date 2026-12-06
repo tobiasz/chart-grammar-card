@@ -12,7 +12,8 @@ const D = 864e5;
 const DST_DATES = [[2026, 2, 8], [2026, 2, 29], [2026, 9, 25], [2026, 10, 1]] as const;
 const HAS_DST = new Date(2026, 0, 1).getTimezoneOffset() !== new Date(2026, 6, 1).getTimezoneOffset();
 const local = (y: number, m: number, d: number, h = 0, min = 0): number => new Date(y, m, d, h, min).getTime();
-const HOURLY = { rowStep: H };
+const step = (ms: number): { months: number; ms: number } => ({ months: 0, ms });
+const HOURLY = { rowStep: step(H) };
 const RAW = { rowStep: null };
 
 const outputsOf = (options: Readonly<Record<string, unknown>>): Record<string, StepOutput> => options['outputs'] as Record<string, StepOutput>;
@@ -53,15 +54,22 @@ describe('pipeline steps', () => {
   });
 
   it('turns a rollingWindow size given as a duration into rows at the dataset step', () => {
-    const size = (s: unknown, rowStep: number | null): unknown => pipelineStep({ rollingWindow: { size: s, outputs: { a: { value: 'v', reduce: 'mean' } } } }, { rowStep }).options['size'];
-    assert.equal(size('24h', H), 24);
-    assert.equal(size('1d', 15 * MIN), 96);
-    assert.equal(size('7d', D), 7);
-    assert.equal(size('10min', H), 1, 'at least one row');
-    assert.equal(size('90min', H), 2);
+    const size = (s: unknown, rowStep: { months: number; ms: number } | null): unknown => pipelineStep({ rollingWindow: { size: s, outputs: { a: { value: 'v', reduce: 'mean' } } } }, { rowStep }).options['size'];
+    assert.equal(size('24h', step(H)), 24);
+    assert.equal(size('1d', step(15 * MIN)), 96);
+    assert.equal(size('7d', step(D)), 7);
+    assert.equal(size('10min', step(H)), 1, 'at least one row');
+    assert.equal(size('90min', step(H)), 2);
     assert.equal(size(12, null), 12, 'a row count needs no step');
+    // Monthly rows (statistics by month, resample: 1mo) count months.
+    const monthly = { months: 1, ms: 0 };
+    assert.equal(size('12mo', monthly), 12);
+    assert.equal(size('1y', monthly), 12);
+    assert.equal(size('1y', { months: 3, ms: 0 }), 4);
+    assert.throws(() => size('1y', step(D)), /size "1y" and rows days or less apart do not divide: give a row count/);
+    assert.throws(() => size('30d', monthly), /size "30d" and rows months apart do not divide/);
     assert.throws(() => size('24h', null), /size "24h" needs rows at a fixed step: give the dataset a `resample:`, or a row count/);
-    assert.throws(() => size('a day', H), /size "a day" is neither a row count nor a duration/);
+    assert.throws(() => size('a day', step(H)), /size "a day" is neither a row count nor a duration/);
   });
 
   it('resolves binTimeX intervals by name', () => {
@@ -69,7 +77,7 @@ describe('pipeline steps', () => {
       const interval = pipelineStep({ binTimeX: { value: 't', interval: name } }, RAW).options['interval'] as { floor: unknown };
       assert.equal(typeof interval.floor, 'function', name);
     }
-    assert.throws(() => pipelineStep({ binTimeX: { value: 't', interval: 'fortnight' } }, RAW), /unknown interval "fortnight" \(minute, hour, day, week, month\)/);
+    assert.throws(() => pipelineStep({ binTimeX: { value: 't', interval: 'fortnight' } }, RAW), /unknown interval "fortnight" \(minute, hour, day, week, month, year\)/);
   });
 
   it('reports what is wrong with a step', () => {
@@ -110,6 +118,9 @@ describe('calendar intervals (binTimeX)', () => {
     assert.equal(floor('day'), local(2026, 11, 3));
     assert.equal(floor('week'), local(2026, 10, 30));
     assert.equal(floor('month'), local(2026, 11, 1));
+    assert.equal(floor('year'), local(2026, 0, 1));
+    assert.equal(calendarInterval('year').offset(new Date(local(2026, 0, 1)), -1).getTime(), local(2025, 0, 1));
+    assert.deepEqual(dates(calendarInterval('month').range(new Date(local(2026, 9, 15)), new Date(local(2027, 1, 1)))), [10, 11, 12].map((m) => local(2026, m, 1)));
     assert.equal(calendarInterval('month').offset(new Date(local(2026, 11, 1)), 2).getTime(), local(2027, 1, 1));
     assert.equal(calendarInterval('day').offset(new Date(local(2026, 11, 3)), -2).getTime(), local(2026, 11, 1));
     assert.equal(calendarInterval('day').offset(new Date(local(2026, 11, 3))).getTime(), local(2026, 11, 4));

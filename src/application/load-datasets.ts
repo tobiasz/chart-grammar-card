@@ -29,7 +29,9 @@ import { isRecord, ownValue } from '../domain/objects.ts';
 import { resample } from '../domain/resample.ts';
 import { type DateLabels, type Datasets, numberOrNull, type Row, sharedDates, valueRows, wideRows } from '../domain/rows.ts';
 import { holdLastState, numericPoints, type Point, statesFrom, type TimedState } from '../domain/states.ts';
-import { addDuration, type ChartWindow, parseDuration, parseOffset } from '../domain/time.ts';
+import {
+  addCalendar, type CalendarDuration, calendarDuration, calendarOffset, type ChartWindow, durationKey,
+} from '../domain/time.ts';
 import { runPipeline } from './pipeline.ts';
 import type { EntityInfo, ForecastItem, HistorySource, RecordedState, StatisticPoint, TransformRunner } from './ports.ts';
 
@@ -54,17 +56,19 @@ export interface LoadDatasetsDeps extends BuildDeps {
 type HistoryAnswer = Readonly<Record<string, readonly RecordedState[]>>;
 type StatisticsAnswer = Readonly<Record<string, readonly StatisticPoint[]>>;
 
-/** What the recorder answered for a window: history per offset, statistics per dataset. */
+/** What the recorder answered for a window: history per offset (by durationKey), statistics per dataset. */
 export interface Recorded {
   readonly window: ChartWindow;
-  readonly histories: ReadonlyMap<number, HistoryAnswer>;
+  readonly histories: ReadonlyMap<string, HistoryAnswer>;
   readonly statistics: ReadonlyMap<string, StatisticsAnswer>;
 }
 
 /** Where a dataset's data lies on the chart's time axis, and in recorded time. */
 interface DatasetWindow {
-  /** Recorded time = axis time + offset (`offset: -1d`: yesterday's data over today's axis). */
-  offset: number;
+  /** Recorded time = axis time + offset, by the calendar (`offset: -1d`: yesterday's data over today's axis). */
+  offset: CalendarDuration;
+  toRecorded(t: number): number;
+  toAxis(t: number): number;
   /** First instant on the axis: the window start, or later for a dataset `span`. */
   start: number;
   /** Last instant on the axis: the window end, or now when that comes first for recorded data. */
@@ -83,18 +87,26 @@ interface Planned {
 }
 
 // Recorded data (history, statistics) ends at now; lists and forecasts reach into the future, to the window end.
+// An offset moves by the calendar (a month back from 31 March is 28 February), so axis and recorded times are
+// mapped, not subtracted.
 function datasetWindow(dataset: DatasetConfig, { start, end, now }: ChartWindow): DatasetWindow {
-  const offset = parseOffset(dataset.offset);
+  const offset = calendarOffset(dataset.offset);
+  const toRecorded = (t: number): number => addCalendar(t, offset);
+  const toAxis = (t: number): number => addCalendar(t, offset, -1);
   const kind = sourceOf(dataset);
-  const recordedEnd = kind === 'list' || kind === 'forecast' ? end + offset : Math.min(end + offset, now);
+  const shiftedEnd = toRecorded(end);
+  const recordedEnd = kind === 'list' || kind === 'forecast' ? shiftedEnd : Math.min(shiftedEnd, now);
+  const axisEnd = recordedEnd === shiftedEnd ? end : toAxis(recordedEnd);
   // A dataset `span` is the last part of the data: it ends where the data ends (now, or the window end).
-  const span = dataset.span ? parseDuration(dataset.span, null) : null;
+  const span = dataset.span ? calendarDuration(dataset.span, null) : null;
   return {
     offset,
-    start: span ? Math.max(start, addDuration(recordedEnd - offset, -span)) : start,
-    end: recordedEnd - offset,
+    toRecorded,
+    toAxis,
+    start: span ? Math.max(start, addCalendar(axisEnd, span, -1)) : start,
+    end: axisEnd,
     recordedEnd,
-    live: now <= end + offset,
+    live: now <= shiftedEnd,
   };
 }
 
@@ -143,7 +155,7 @@ function sourceRows(
   const d = p.dataset;
   switch (sourceOf(d)) {
     case 'rows': return (d.rows ?? []).map((r) => ({ ...r }));
-    case 'history': return d.history ? historyRows(p, d.history, recorded.histories.get(p.window.offset) ?? {}, deps, dateOf) : [];
+    case 'history': return d.history ? historyRows(p, d.history, recorded.histories.get(durationKey(p.window.offset)) ?? {}, deps, dateOf) : [];
     case 'statistics': return d.statistics ? statisticsRows(p, d.statistics, recorded.statistics.get(p.key), deps, dateOf) : [];
     case 'list': return listRows(p, deps, dateOf);
     case 'forecast': return forecastRows(p, deps, dateOf);
@@ -154,19 +166,21 @@ function sourceRows(
 
 // One history query per offset, covering every dataset with that offset (from the earliest dataset start).
 // Every source call starts before the first await, so all queries run in parallel.
-async function queryHistory(planned: readonly Planned[], source: HistorySource): Promise<Map<number, HistoryAnswer>> {
-  const groups = new Map<number, { window: DatasetWindow; history: EntitySource; attribute?: string }[]>();
+async function queryHistory(planned: readonly Planned[], source: HistorySource): Promise<Map<string, HistoryAnswer>> {
+  const groups = new Map<string, { window: DatasetWindow; history: EntitySource; attribute?: string }[]>();
   for (const { dataset, window } of planned) {
     const { history } = dataset;
-    if (history && dataset.from === undefined) groups.set(window.offset, [...(groups.get(window.offset) ?? []), { window, history, attribute: historyAttribute(dataset) }]);
+    const key = durationKey(window.offset);
+    if (history && dataset.from === undefined) groups.set(key, [...(groups.get(key) ?? []), { window, history, attribute: historyAttribute(dataset) }]);
   }
-  const answers = await Promise.all([...groups].map(async ([offset, group]): Promise<[number, HistoryAnswer]> => {
+  const answers = await Promise.all([...groups].map(async ([key, group]): Promise<[string, HistoryAnswer]> => {
     const entities = [...new Set(group.flatMap((d) => entitiesOf(d.history).list))];
-    const start = Math.min(...group.map((d) => d.window.start)) + offset;
+    const first = group[0]?.window;
+    const start = first ? first.toRecorded(Math.min(...group.map((d) => d.window.start))) : 0;
     const end = Math.max(...group.map((d) => d.window.recordedEnd));
-    if (!entities.length || end <= start) return [offset, {}];
+    if (!entities.length || end <= start) return [key, {}];
     const attributes = group.some((d) => d.attribute);
-    return [offset, await source.history({ entities, start, end, attributes })];
+    return [key, await source.history({ entities, start, end, attributes })];
   }));
   return new Map(answers);
 }
@@ -177,8 +191,8 @@ async function queryStatistics(planned: readonly Planned[], source: HistorySourc
     if (!d.statistics || sourceOf(d) !== 'statistics' || w.end <= w.start) return null;
     return [key, await source.statistics({
       ids: entitiesOf(d.statistics).list,
-      start: w.start + w.offset,
-      end: w.end + w.offset,
+      start: w.toRecorded(w.start),
+      end: w.recordedEnd,
       period: d.period || 'hour',
       stat: d.stat || 'mean',
     })];
@@ -217,9 +231,11 @@ function historyRows(
   const { list, columns } = entitiesOf(source);
   const series = seriesNamer(dataset, deps.entities);
   const attribute = historyAttribute(dataset);
-  // States on the axis (recorded time − offset) from the dataset start: the state, or the attribute's value.
+  // States on the axis (recorded time moved back by the offset) from the dataset start: the state, or the
+  // attribute's value. A calendar shift can reorder states (the hour a DST change repeats, the days a shorter month
+  // lacks), so they are sorted again.
   const states = (entity: string): TimedState[] => statesFrom(
-    (ownValue(history, entity) ?? []).map((r) => ({ t: r.time - w.offset, s: attribute ? ownValue(r.attributes, attribute) : r.state })),
+    byTime((ownValue(history, entity) ?? []).map((r) => ({ t: w.toAxis(r.time), s: attribute ? ownValue(r.attributes, attribute) : r.state }))),
     w.start,
   );
 
@@ -243,6 +259,12 @@ function historyRows(
   return list.flatMap((entity) => valueRows(numeric(entity), entity, series(entity), dateOf, deps.labels));
 }
 
+// States in time order (the sort is stable: states at the same time keep their order).
+function byTime(states: TimedState[]): TimedState[] {
+  const sorted = states.every((p, i) => i === 0 || (states[i - 1]?.t ?? p.t) <= p.t);
+  return sorted ? states : states.sort((x, y) => x.t - y.t);
+}
+
 const isFiniteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 function statisticsRows(
@@ -261,7 +283,7 @@ function statisticsRows(
     const transform = transformFor(column);
     const out: Point[] = [];
     for (const p of ownValue(answer, entity) ?? []) {
-      const t = p.start - w.offset;
+      const t = w.toAxis(p.start);
       if (!Number.isFinite(t) || !isFiniteNumber(p.value)) continue;
       const v = transform ? numberOrNull(transform(p.value, { entity })) : p.value;
       if (v !== null) out.push([t, v]);
@@ -312,7 +334,7 @@ function itemSourceRows(
   const transform = valueTransform(dataset);
   return entitiesOf(source).list.flatMap((entity) => itemRows(itemsOf(entity), {
     fields,
-    bounds: { start: w.start, end: w.end, offset: w.offset },
+    bounds: { start: w.start, end: w.end, toAxis: w.toAxis },
     entity,
     series: series(entity),
     transform: transform && ((v) => transform(v, { entity })),

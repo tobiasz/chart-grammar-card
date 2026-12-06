@@ -56,8 +56,6 @@ export interface CardContext {
   readonly scaleLinear: () => LinearScale;
   /** Registered custom marks by name (non-functions are ignored). */
   readonly customMarks: Readonly<Record<string, unknown>>;
-  /** Default time tick label: the time, or the date at midnight in windows over two days. */
-  readonly timeTick: (d: Date) => string;
   /** Windows over two days show dates in ticks and tooltip headings. */
   readonly longWindow: boolean;
 }

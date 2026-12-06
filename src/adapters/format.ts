@@ -20,6 +20,8 @@ export interface Formatter {
   time(d: Date): string;
   day(d: Date): string;
   weekday(d: Date): string;
+  /** The month and its year, short: "gru 2026", "Dec 2026" (the derived `month` field). */
+  month(d: Date): string;
   dateTime(d: Date): string;
   /** A time pattern from YAML: HH, mm, d, dd, MM, ddd (short weekday). */
   pattern(p: string): (d: unknown) => string;
@@ -85,6 +87,7 @@ function buildFormatter(locale: LocaleSettings): Formatter {
   const timeFmt = new Intl.DateTimeFormat(dateLocale, { hour: twelve ? 'numeric' : '2-digit', minute: '2-digit', hourCycle: cycle });
   const dayFmt = new Intl.DateTimeFormat(language, { day: 'numeric', month: 'numeric' });
   const weekdayFmt = new Intl.DateTimeFormat(language, { weekday: 'short' });
+  const monthFmt = new Intl.DateTimeFormat(language, { month: 'short', year: 'numeric' });
   const numbers = new Map<string, Intl.NumberFormat>();
   const numberWith = (min: number, max: number): Intl.NumberFormat => {
     const k = `${min}|${max}`;
@@ -111,6 +114,7 @@ function buildFormatter(locale: LocaleSettings): Formatter {
     time: (d) => timeFmt.format(d),
     day: (d) => dayFmt.format(d),
     weekday: (d) => weekdayFmt.format(d),
+    month: (d) => monthFmt.format(d),
     dateTime: (d) => `${dayFmt.format(d)} ${timeFmt.format(d)}`,
     pattern(p) {
       return (d) => {

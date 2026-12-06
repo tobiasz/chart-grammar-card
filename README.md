@@ -84,12 +84,14 @@ type: custom:chart-grammar-card
 name: Power                       # header title (no name and no icon = no header)
 icon: mdi:flash
 icon_color: '#fbbf24'
-span: 24h                         # window ending now (s, min, h, d, w); default 24h
+span: 24h                         # window ending now (s, min, h, d, w, mo, y); default 24h
+# span: 12mo                      # the last 12 calendar months
 # span: {length: 30d, end: day}   # up to the end of today (the future part of the axis stays empty)
 #                                 # end/start: minute | hour | day | week (Monday) | month | year
 # span: {length: 24h, start: day, offset: -1d}   # from midnight; offset shifts the whole window ("yesterday")
 # span: {length: 48h, start: day}                # today and tomorrow: lists and forecasts fill the future
 # span: {length: 48h, offset: +24h}              # 24 h back and 24 h ahead
+# span: {length: 1y, end: month}                 # the 12 months up to the end of this one
 height: 200                       # chart height in px; default 180
 refresh: 5min                     # data refresh; default 5 min, at least 10 s; false = only on load and reconnect
 header:                           # live states above the chart
@@ -106,8 +108,11 @@ color: {range: ['#8b7cf6']}       # color scale and legend
 # margin, clip, theme, focus      # passed to TanStack (focus: group-x by default with lines, or nearest)
 ```
 
-Whole days and weeks follow the calendar: on a daylight-saving day `span: {length: 1d, start: day}` is 23 or 25 hours
-long, and `24h` / `1d` / `7d` lengths and offsets move by calendar days.
+Durations are a number and a unit: `s`, `min`, `h`, `d`, `w`, `mo` (calendar months) and `y` (calendar years); `m` is
+minutes, as it always was here (write `min`: `m` reads like a month to many). Whole days, weeks, months and years follow
+the calendar: on a daylight-saving day `span: {length: 1d, start: day}` is 23 or 25 hours long, `24h` / `1d` / `7d`
+lengths and offsets move by calendar days (the same time of day), and `mo` / `y` by calendar months, never by a fixed
+number of milliseconds (a month back from 31 March is 28 February).
 
 ## `data`: datasets
 
@@ -128,7 +133,8 @@ Every key is a dataset name; a mark picks one with `data: name` (without `data` 
 Options for every dataset:
 
 - `resample: 15min` or `{every: 30min, func: avg | min | max | sum | first | last, fill: last | 'null' | zero}`:
-  buckets aligned to whole periods; a bucket without state changes takes the previous value (or null / 0).
+  buckets aligned to whole periods; a bucket without state changes takes the previous value (or null / 0). `1mo`
+  buckets start on the 1st of every month, `3mo` on the 1st of January, April, July and October, `1y` on 1 January.
 - Non-numeric states (`unavailable`) and `null` from `transform` are gaps in the line.
 - A state holds until it changes: raw history continues to now (or the window end), wide rows carry each column's last
   value, and resample buckets are aligned to local time (hours on the clock, days at midnight, weeks on Monday).
@@ -141,15 +147,21 @@ Options for every dataset:
 - `names: {sensor.x: Living room}` (or `{column: label}`), `unit`, `units: {column: kW}`: labels and units for the
   tooltip (by default from the entity).
 - `span: 7d`: a shorter window for this dataset, counted back from where its data ends (now, or the window end).
-- `offset: -1d`: data from a window one day earlier, laid over the current window (row times shifted back), e.g.
-  "today next to yesterday" in one tooltip. Takes a sign and the units of `span` (`-7d`, `+1h`).
+- `offset: -1d`: data from a window one day earlier, laid over the current window (row times shifted by the calendar),
+  e.g. "today next to yesterday" in one tooltip. Takes a sign and the units of `span` (`-7d`, `+1h`, `-1y`: this year
+  next to last year). A day the other month lacks lands on that month's last day (29 February of a leap year on
+  28 February).
 
 Rows with a time `t` also get derived fields: `hour` (0–23), `day` (localized, e.g. "12/6"), `weekday` (localized short
-name) and `date` (local midnight). A heatmap is just `cell: {x: hour, y: day, color: v}`. For `history`, `statistics`,
-`list` and `forecast` datasets (and those derived from them), a category axis on `day`, `hour` or `weekday` covers the
-whole window, with or without data: 24 hours, 7 weekdays from Monday, and a slot for every local day the window touches
-(`span: {length: 14d, end: day}` = 14 slots; a rolling `span: 14d` that does not start at midnight touches 15 days).
-`rows`, `values` and literal data keep their own values (first-seen order, numbers ascending).
+name), `month` (the localized short month with its year: "Dec 2026", "gru 2026", "déc. 2026"), `year` (a number) and
+`date` (local midnight). The year is part of `month`, so a window of more than 12 months still has one slot per month.
+A heatmap is just `cell: {x: hour, y: day, color: v}`, monthly bars `barY: {x: month, y: v}`. For `history`,
+`statistics`, `list` and `forecast` datasets (and those derived from them), a category axis on `day`, `hour`,
+`weekday`, `month` or `year` covers the whole window, with or without data: 24 hours, 7 weekdays from Monday, and a
+slot for every local day, month or year the window touches (`span: {length: 14d, end: day}` = 14 slots; a rolling
+`span: 14d` that does not start at midnight touches 15 days, a rolling `span: 12mo` 13 months). Derived fields come
+from the row's time on the axis: with `offset: -1y`, last year's January sits in this year's January slot. `rows`,
+`values` and literal data keep their own values (first-seen order, numbers ascending).
 
 ### Lists in attributes (`list:`)
 
@@ -235,10 +247,11 @@ Card additions in the options:
   + 32"`, `by: {part: "= d.hour < 12 ? 'am' : 'pm'"}`, an expression in `by` needs a name).
 - Reducers of `outputs` by name: `count`, `sum`, `mean`, `min`, `max`, `median`, `first`, `last`, `delta`, `ratio`,
   `variance`, `deviation`, or `{quantile: 0.9}`.
-- `rollingWindow` `size` may be a duration (`24h`): rows at the dataset's step, its `resample` (or statistics period,
-  or the one of the dataset it derives from); without one, give a row count.
-- `binTimeX` `interval`: `minute`, `hour`, `day`, `week` (from Monday) or `month`, in local time (a DST day has 23 or 25
-  hours).
+- `rollingWindow` `size` may be a duration (`24h`, `12mo` over monthly rows): rows at the dataset's step, its
+  `resample` (or statistics period, or the one of the dataset it derives from); without one, give a row count. Months
+  and days do not divide each other (a year of daily rows is 365 or 366): give a row count then.
+- `binTimeX` `interval`: `minute`, `hour`, `day`, `week` (from Monday), `month` or `year`, in local time (a DST day has
+  23 or 25 hours).
 
 What each transform outputs:
 
@@ -327,7 +340,8 @@ color: {domain: [flow, return], range: ['#fb923c', '#60a5fa'], legend: true}
 
 ```yaml
 scales:
-  x: {type: time}                 # time (local-calendar ticks) | utc | linear | band | point; inferred by default
+  x: {type: time}                 # time (local-calendar ticks, labelled by month or year when they step so) | utc |
+                                  # linear | band | point; inferred by default
   y: {domain: [30, 65], nice: true, grid: true, label: '%', ticks: 5, format: {unit: kW, precision: 0}}
   # domain: [0, null] (end from the data) or ["= min - 5", "= max + 5"] (min and max of all marks on the axis)
   # ticks: a count; by default about one per 30 px so `nice` stays tight; default tick labels use the number format

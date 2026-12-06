@@ -1,6 +1,6 @@
 // Rows: what marks draw. History and statistics give value rows {t, v, entity, series} (long), wide rows
 // {t, column…} (one column per entity) or interval rows {start, end, state}; rows with a time `t` also carry
-// derived fields for category axes (hour, day, weekday, date).
+// derived fields for category axes (hour, day, weekday, month, year, date).
 
 import type { Point } from './states.ts';
 
@@ -10,19 +10,23 @@ export type Row = Readonly<Record<string, unknown>>;
 /** Rows per dataset name. */
 export type Datasets = Record<string, readonly Row[]>;
 
-/** Localized labels for derived fields ("6.12", "sob."): the card's formatter. */
+/** Localized labels for derived fields ("6.12", "sob.", "gru 2026"): the card's formatter. */
 export interface DateLabels {
   day(d: Date): string;
   weekday(d: Date): string;
+  /** The month and its year, short: "gru 2026", "Dec 2026". */
+  month(d: Date): string;
 }
 
 // Row shapes are type aliases, not interfaces: only those are assignable to Row (an index signature).
 
-/** Fields derived from `t`: local hour (0–23), localized day and weekday, local midnight. */
+/** Fields derived from `t`: local hour (0–23), localized day, weekday and month, the year, local midnight. */
 export type TimeFields = {
   hour: number;
   day: string;
   weekday: string;
+  month: string;
+  year: number;
   date: Date;
 };
 
@@ -56,6 +60,8 @@ export function timeFields(d: Date, labels: DateLabels): TimeFields {
     hour: d.getHours(),
     day: labels.day(d),
     weekday: labels.weekday(d),
+    month: labels.month(d),
+    year: d.getFullYear(),
     date: new Date(d.getFullYear(), d.getMonth(), d.getDate()),
   };
 }

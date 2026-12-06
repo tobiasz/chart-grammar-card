@@ -1,5 +1,6 @@
 // Durations, offsets, local calendar periods and the chart window. Everything is local time: a day starts at local
-// midnight and lasts 23, 24 or 25 hours, so whole days are counted on the calendar, not in milliseconds.
+// midnight and lasts 23, 24 or 25 hours, so whole days are counted on the calendar, not in milliseconds; months and
+// years too (a month has 28 to 31 days, a year 365 or 366).
 
 import type { CardConfig } from './config.ts';
 
@@ -9,28 +10,68 @@ export const HOUR = 36e5;
 export const DAY = 864e5;
 export const WEEK = 6048e5;
 
+// `m` is minutes, as before 0.5 (`mo` is a month): `min` reads unambiguously.
 const UNIT_MS: Readonly<Record<string, number>> = { s: SECOND, min: MINUTE, m: MINUTE, h: HOUR, d: DAY, w: WEEK };
-const DURATION = /^\s*([+-])?\s*(\d+(?:\.\d+)?)\s*(s|min|m|h|d|w)\s*$/;
+const UNIT_MONTHS: Readonly<Record<string, number>> = { mo: 1, y: 12 };
+const DURATION = /^\s*([+-])?\s*(\d+(?:\.\d+)?)\s*(s|min|mo|m|h|d|w|y)\s*$/;
 
-// The parts of "-1.5h": its sign ('' when unsigned) and its length in ms; null when the text does not parse.
-function durationParts(text: unknown): { sign: string; ms: number } | null {
+/**
+ * A length of time as the calendar counts it: whole months (`mo`, `y` = 12 months) or milliseconds (`s`, `min`,
+ * `h`, and `d` / `w`, which addDuration moves by calendar days). One of the two is zero.
+ */
+export interface CalendarDuration {
+  readonly months: number;
+  readonly ms: number;
+}
+
+/** No time at all: the offset of a dataset without `offset`. */
+export const NO_DURATION: CalendarDuration = { months: 0, ms: 0 };
+
+// The parts of "-1.5h": its sign ('' when unsigned) and its length; null when the text does not parse (or gives a
+// fraction of a month: "1.5mo"; "1.5y" is 18 months).
+function durationParts(text: unknown): { sign: string; duration: CalendarDuration } | null {
   const m = DURATION.exec(String(text ?? ''));
   if (!m) return null;
   const [, sign = '', amount = '', unit = ''] = m;
-  return { sign, ms: Number(amount) * (UNIT_MS[unit] ?? Number.NaN) };
+  const perMonth = UNIT_MONTHS[unit];
+  if (perMonth !== undefined) {
+    const months = Number(amount) * perMonth;
+    return Number.isInteger(months) ? { sign, duration: { months, ms: 0 } } : null;
+  }
+  return { sign, duration: { months: 0, ms: Number(amount) * (UNIT_MS[unit] ?? Number.NaN) } };
 }
 
-/** "15min", "24h", "7d" → milliseconds; `fallback` when the text does not parse (a sign does not). */
+/**
+ * "15min", "24h", "7d" → milliseconds; `fallback` when the text does not parse (a sign does not) or has no fixed
+ * length (months, years).
+ */
 export function parseDuration<F>(text: unknown, fallback: F): number | F {
   const d = durationParts(text);
-  return d && !d.sign ? d.ms : fallback;
+  return d && !d.sign && !d.duration.months ? d.duration.ms : fallback;
 }
 
-/** Signed duration: "-1d", "+2h", "30min" → milliseconds; 0 when missing or invalid. */
-export function parseOffset(text: unknown): number {
+/** "15min", "7d", "12mo", "1y" → a calendar duration; `fallback` when the text does not parse (a sign does not). */
+export function calendarDuration<F>(text: unknown, fallback: F): CalendarDuration | F {
   const d = durationParts(text);
-  if (!d) return 0;
-  return (d.sign === '-' ? -1 : 1) * d.ms;
+  return d && !d.sign ? d.duration : fallback;
+}
+
+/** Signed duration: "-1d", "+2h", "-1y", "30min" → a calendar duration; none when missing or invalid. */
+export function calendarOffset(text: unknown): CalendarDuration {
+  const d = durationParts(text);
+  if (!d) return NO_DURATION;
+  // `|| 0`: no -0 for the unit not given.
+  return d.sign === '-' ? { months: -d.duration.months || 0, ms: -d.duration.ms || 0 } : d.duration;
+}
+
+/** True for a duration of no time. */
+export function isNoDuration(d: CalendarDuration): boolean {
+  return !d.months && !d.ms;
+}
+
+/** A text key per duration, for grouping by offset. */
+export function durationKey(d: CalendarDuration): string {
+  return `${d.months || 0}mo${d.ms || 0}`;
 }
 
 export const PERIOD_UNITS = ['minute', 'hour', 'day', 'week', 'month', 'year'] as const;
@@ -78,6 +119,27 @@ export function addDuration(t: number, ms: number): number {
   return d.getTime();
 }
 
+const daysInMonth = (y: number, month: number): number => new Date(Date.UTC(y, month, 0)).getUTCDate();
+
+/**
+ * `t` moved by `n` calendar months, at the same local time of day. A day the target month lacks is its last day:
+ * 31 March − 1 month is 28 (or 29) February, 29 February + 1 year is 28 February.
+ */
+export function addMonths(t: number, n: number): number {
+  if (!n) return t;
+  const d = new Date(t);
+  const day = d.getDate();
+  d.setDate(1);
+  d.setMonth(d.getMonth() + n);
+  d.setDate(Math.min(day, daysInMonth(d.getFullYear(), d.getMonth() + 1)));
+  return d.getTime();
+}
+
+/** `t` moved by a calendar duration (`sign` −1: back): months by the calendar, days by addDuration. */
+export function addCalendar(t: number, d: CalendarDuration, sign: 1 | -1 = 1): number {
+  return addDuration(addMonths(t, sign * d.months), sign * d.ms);
+}
+
 // --- Times in data (list items, forecasts) ------------------------------------------------------------------------
 
 // "2026-12-06", "2026-12-06T10:15", "2026-12-06 10:15:00.5", each time optionally with "Z" or an offset.
@@ -104,8 +166,6 @@ function localInstant(fields: Fields, after: number | undefined): number {
   const later = first + offsetAt(first) - offsetAt(first + DAY);
   return later > first && isWallTime(later, fields) ? later : first;
 }
-
-const daysInMonth = (y: number, month: number): number => new Date(Date.UTC(y, month, 0)).getUTCDate();
 
 function parseTimeText(text: string, after: number | undefined): number | null {
   const m = DATE_TIME.exec(text.trim());
@@ -158,25 +218,26 @@ export interface ChartWindow {
 
 /**
  * The chart window from the card config (see SpanConfig); the default is the last 24 h. `graph_span` is an alias
- * of a plain `span`. Lengths and offsets of whole days move by calendar days (see addDuration), so
- * `{length: 24h, start: day}` ends at the next midnight on a 23 or 25 h day too.
+ * of a plain `span`. Lengths and offsets of whole days, months and years move by the calendar (see addCalendar),
+ * so `{length: 24h, start: day}` ends at the next midnight on a 23 or 25 h day too and `{length: 1y, end: month}`
+ * starts on the 1st of a month.
  */
 export function chartWindow(config: Pick<CardConfig, 'span' | 'graph_span'>, now: number = Date.now()): ChartWindow {
   const span = config.span ?? config.graph_span;
   const o = span && typeof span === 'object' ? span : { length: span, start: undefined, end: undefined, offset: undefined };
-  const length = parseDuration(o.length ?? config.graph_span, DAY);
+  const length = calendarDuration(o.length ?? config.graph_span, null) ?? { months: 0, ms: DAY };
   let start: number;
   let end: number;
   if (o.start) {
     start = startOfPeriod(o.start, now);
-    end = addDuration(start, length);
+    end = addCalendar(start, length);
   } else if (o.end) {
     end = nextPeriod(o.end, now);
-    start = addDuration(end, -length);
+    start = addCalendar(end, length, -1);
   } else {
     end = now;
-    start = addDuration(end, -length);
+    start = addCalendar(end, length, -1);
   }
-  const shift = parseOffset(o.offset);
-  return { start: addDuration(start, shift), end: addDuration(end, shift), now };
+  const shift = calendarOffset(o.offset);
+  return { start: addCalendar(start, shift), end: addCalendar(end, shift), now };
 }

@@ -61,6 +61,7 @@ colors, units and header states. README.md describes the target format; read it 
 | apexcharts-card | chart-grammar-card |
 | --- | --- |
 | `graph_span: 24h` | `span: 24h` |
+| time units `s`, `min` (or `m`), `h`, `d`, `w`, `month`, `y` | the same, but `mo` for a month; `mo` and `y` are calendar months and years (apexcharts-card counts a month as 365.25 / 12 days) |
 | `graph_span: 30d` + `span: {end: day}` | `span: {length: 30d, end: day}` (`end`: `hour`, `day`, `week`, `month`, `year`) |
 | `graph_span: 24h` + `span: {start: day}` | `span: {length: 24h, start: day}` |
 | `span.offset: -1d` | `span: {length: …, start/end: …, offset: -1d}` (shifts the whole window) |
@@ -120,7 +121,8 @@ colors, units and header states. README.md describes the target format; read it 
 | `data_generator` reading a weather forecast (`entity.attributes.forecast`, removed from Home Assistant in 2024, or a template sensor holding one) | a `forecast:` dataset: `forecast: weather.x`, `type: hourly` / `daily` / `twice_daily`, `y: temperature` (or `fields: {v: temperature}`); `templow` comes with daily forecasts |
 | any other `data_generator` | the `definition` escape hatch (rows from `hass.states[…]`), or a `rows` dataset when the data is constant |
 | `offset` of a few minutes (tooltip alignment) | drop |
-| `offset: -1d` and longer (comparison with the past) | a separate dataset with `offset: -1d` (same entity, same `resample` / `transform`) and its own mark and label (`show.offset_in_name` → add the period to the `label`, e.g. "a day earlier") |
+| `offset: -1d` and longer (comparison with the past) | a separate dataset with `offset: -1d` (same entity, same `resample` / `transform`) and its own mark and label (`show.offset_in_name` → add the period to the `label`, e.g. "a day earlier"); `-1month` → `-1mo`, `-1y` stays (by the calendar) |
+| columns per month (`group_by: {duration: 1month}` is not possible there; `statistics` with `period: month`) | `statistics: …`, `period: month`, `stat: change` and `barY` with `x: month` (one slot per month of the window); a year over year comparison: the same dataset with `offset: -1y` as a second mark |
 | `show.legend_value`, `in_legend`, `offset_in_name`, `hidden_by_default`, `extremas` | drop; `datalabels` → a `text` mark only on request |
 | `yaxis_id` | see rule 3 |
 
