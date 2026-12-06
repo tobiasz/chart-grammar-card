@@ -9,7 +9,7 @@ import type { Hass, HassConnection, HassEntity } from '../../src/adapters/home-a
 import type { CardConfig } from '../../src/domain/config.ts';
 import { durationKey, NO_DURATION } from '../../src/domain/time.ts';
 import type { ChartGrammarCard } from '../../src/ui/card.ts';
-import { type Element, runFrames, type ShadowRoot, stats } from '../fixtures/dom.ts';
+import { type Element, focus, runFrames, type ShadowRoot, stats } from '../fixtures/dom.ts';
 import { createFakeHass } from '../fixtures/fake-hass.js';
 import { hosts } from '../fixtures/tc-recorder.ts';
 
@@ -747,3 +747,138 @@ describe('card: live history', () => {
   });
 });
 
+
+describe('card: accessibility', () => {
+  /** The options of the chart host (the card's latest mount or update). */
+  const options = (): { ariaLabel?: string; ariaDescription?: string } => (hosts.at(-1)?.options ?? {}) as { ariaLabel?: string; ariaDescription?: string };
+  const table = (c: ChartGrammarCard): { caption: string; head: string[]; rows: string[][] } => {
+    const nodes = $(c, '.table').descendants();
+    const texts = (tag: string, under: Element[]): string[] => under.filter((n) => n.tagName === tag).map((n) => n.textContent);
+    const body = nodes.find((n) => n.tagName === 'TBODY');
+    return {
+      caption: texts('CAPTION', nodes)[0] ?? '',
+      head: texts('TH', nodes.find((n) => n.tagName === 'THEAD')?.descendants() ?? []),
+      rows: (body?.children ?? []).map((tr) => tr.children.map((cell) => cell.textContent)),
+    };
+  };
+  const press = (c: ChartGrammarCard): void => {
+    $(c, '.table-toggle').dispatch('click');
+  };
+
+  it('names and describes the chart on every draw, in the language of the profile', async () => {
+    const hass = makeHass();
+    const c = card(A, { hass });
+    await settled(c);
+    assert.equal(options().ariaLabel, 'Chart');
+    assert.match(options().ariaDescription ?? '', /^Last 24 hours\. Living room temperature: [\d.]+ to [\d.]+ °C, now [\d.]+ °C\.$/);
+    const updates = hosts[0]?.updates;
+    c.hass = { ...hass };
+    assert.equal(hosts[0]?.updates, updates, 'no redraw, no new description, without new data');
+    c.setConfig({ ...A, name: 'Salon' });
+    c.hass = { ...hass, locale: { language: 'pl' } };
+    await settled(c);
+    assert.equal(options().ariaLabel, 'Salon');
+    assert.match(options().ariaDescription ?? '', /^Ostatnie 24 godziny\. Living room temperature: od [\d,]+ do [\d,]+ °C, teraz [\d,]+ °C\.$/);
+  });
+
+  it('takes a fixed description, or none', async () => {
+    const fixed = card({ ...A, accessibility: { description: 'Salon: temperatura' } }, { hass: makeHass() });
+    await settled(fixed);
+    assert.equal(options().ariaDescription, 'Salon: temperatura');
+    const none = card({ ...A, accessibility: { description: false } }, { hass: makeHass() });
+    await settled(none);
+    assert.equal('ariaDescription' in options(), false);
+  });
+
+  it('a button over a drawn chart switches to its table in place, and back', async () => {
+    const c = card({ ...A, name: 'Salon' }, { hass: makeHass({ gated: true }) });
+    assert.equal($(c, '.table-toggle').hidden, true, 'no button before a chart');
+    press(c);
+    assert.equal($(c, '.table').hidden, true, 'nothing to show yet');
+    await until(() => (c._hass as TestHass).waiting.length === 1);
+    waiting(c._hass as TestHass, 0).release();
+    await settled(c);
+    const toggle = $(c, '.table-toggle');
+    assert.equal(toggle.hidden, false);
+    assert.equal(toggle.getAttribute('aria-label'), 'Data table');
+    assert.equal(toggle.title, 'Data table');
+    assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+    press(c);
+    assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+    assert.equal($(c, '.chart').hidden, true);
+    assert.equal($(c, '.table').hidden, false);
+    assert.equal($(c, '.table').style.height, '180px', 'as high as the chart');
+    assert.equal($(c, '.table').getAttribute('aria-labelledby'), 'table-caption');
+    const { caption, head, rows } = table(c);
+    assert.equal(caption, 'Salon · Last 24 hours');
+    assert.deepEqual(head, ['Time', 'Living room temperature (°C)']);
+    assert.ok(rows.length > 5, `${rows.length} rows`);
+    assert.match(rows.at(-1)?.[0] ?? '', /\d/);
+    assert.equal(hosts.length, 1, 'the chart host stays');
+    press(c);
+    assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+    assert.equal($(c, '.chart').hidden, false);
+    assert.equal($(c, '.table').hidden, true);
+    assert.equal($(c, '.table').children.length, 0);
+  });
+
+  it('Escape in the table brings the chart back and focuses the button', async () => {
+    const c = card(A, { hass: makeHass() });
+    await settled(c);
+    const ignored = $(c, '.table').dispatch('keydown', { key: 'Escape' });
+    assert.equal(ignored.stopped, false, 'nothing to close');
+    press(c);
+    assert.equal($(c, '.table').dispatch('keydown', { key: 'Enter' }).stopped, false);
+    assert.equal($(c, '.table').hidden, false);
+    const escape = $(c, '.table').dispatch('keydown', { key: 'Escape' });
+    assert.equal(escape.stopped, true);
+    assert.equal($(c, '.table').hidden, true);
+    assert.equal($(c, '.table-toggle').getAttribute('aria-pressed'), 'false');
+    assert.equal(focus.element, $(c, '.table-toggle'));
+    press(c);
+    $(c, '.table-toggle').dispatch('keydown', { key: 'Escape' });
+    assert.equal($(c, '.table').hidden, true, 'Escape on the pressed button too');
+  });
+
+  it('a draw while the table is open redraws it where it was scrolled; setConfig shows the chart', async () => {
+    const hass = makeHass();
+    const c = card(A, { hass });
+    await settled(c);
+    press(c);
+    const before = $(c, '.table').children[0];
+    $(c, '.table').scrollTop = 120;
+    await c._refresh();
+    assert.notEqual($(c, '.table').children[0], before, 'redrawn from the new build');
+    assert.equal($(c, '.table').scrollTop, 120);
+    c.setConfig(B);
+    await settled(c);
+    assert.equal($(c, '.table').hidden, true);
+    assert.equal($(c, '.chart').hidden, false);
+    assert.equal($(c, '.table-toggle').getAttribute('aria-pressed'), 'false');
+  });
+
+  it('table: false has no button; a low chart gets a table of 150 px; a definition its points', async () => {
+    const off = card({ ...A, accessibility: { table: false } }, { hass: makeHass() });
+    await settled(off);
+    assert.equal($(off, '.table-toggle').hidden, true);
+    assert.equal($(off, '.header').className, 'header');
+    const low = card({ ...A, name: 'x', height: 72 }, { hass: makeHass() });
+    await settled(low);
+    assert.equal($(low, '.header').className, 'header with-actions');
+    press(low);
+    assert.equal($(low, '.table').style.height, '150px');
+    const definition = card({ data: A.data, definition: "return {marks: [tc.dot(data.a, {x: 't', y: 'v'})]}" }, { hass: makeHass() });
+    await settled(definition);
+    press(definition);
+    assert.deepEqual(table(definition).rows, [['No data']], 'the recorder host has no scene');
+  });
+
+  it('puts the corner in the header row, or over the chart without a header', async () => {
+    const headless = card(A, { hass: makeHass() });
+    assert.equal($(headless, '.actions').className, 'actions overlay');
+    assert.equal($(headless, '.table').className, 'table overlay');
+    const titled = card({ ...A, icon: 'mdi:thermometer' }, { hass: makeHass() });
+    assert.equal($(titled, '.actions').className, 'actions');
+    assert.equal($(titled, '.table').className, 'table');
+  });
+});

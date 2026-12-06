@@ -17,6 +17,10 @@
 // - The chart host (mountChart: document listeners, a ResizeObserver) and the timer live only while the element
 //   is attached; the fetched rows are kept, so reattaching mounts the chart again without a fetch.
 // - A failed refresh keeps the last chart and shows a small badge; the full error view is for "no chart yet".
+// - Accessibility: the chart is named by the card name and described in words (ChartBuilder.description) on every
+//   draw, so on every refresh and rebuild but never on hover. The table button in the corner switches the chart
+//   area to the table view of the same build and back (a second press, or Escape in the table); a draw while the
+//   table is open redraws the table. The chart host stays mounted, hidden, while the table is shown.
 //
 // Members starting with "_" are internal; the lifecycle tests read some of them.
 
@@ -27,8 +31,10 @@ import { createFormatter } from '../adapters/format.ts';
 import { type Hass, homeAssistantEntities, homeAssistantForecasts, homeAssistantHistory } from '../adapters/home-assistant.ts';
 import { ChartBuilder } from '../adapters/tanstack/chart-builder.ts';
 import { tanstackTransforms } from '../adapters/tanstack/transforms.ts';
+import { textsFor } from '../adapters/texts.ts';
 import {
-  type CardConfig, type ForecastKey, forecastKeys, listEntities, liveHistory, parseCardConfig, stateEntities,
+  type CardConfig, descriptionOption, type ForecastKey, forecastKeys, listEntities, liveHistory, parseCardConfig,
+  stateEntities, tableOption,
 } from '../domain/config.ts';
 import { ownValue } from '../domain/objects.ts';
 import type { Datasets } from '../domain/rows.ts';
@@ -37,12 +43,15 @@ import { CARD_TAG, CSS_PREFIX } from '../names.ts';
 import { errorText } from './error-text.ts';
 import { Header } from './header.ts';
 import { TEMPLATE } from './styles.ts';
+import { TableView } from './table-view.ts';
 import { themeFromCss } from './theme.ts';
 
 const DEFAULT_REFRESH = 5 * 6e4;
 // `refresh: 0s` must not turn into setInterval(…, 0) against Home Assistant.
 const MIN_REFRESH = 10e3;
 const DEFAULT_HEIGHT = 180;
+// The table view is at least this high (a sparkline's 72 px would show two rows), else as high as the chart.
+const MIN_TABLE_HEIGHT = 150;
 // Rebuilds after a list entity changed: at most one per 30 s (a sensor may update its attributes often).
 const LIST_REBUILD_INTERVAL = 30e3;
 // Rebuilds after a history or state entity changed: at most one per 10 s (a power sensor may change every second).
@@ -82,6 +91,11 @@ export class ChartGrammarCard extends HTMLElement {
   /** The running fetch loop, until the latest request is served. */
   _loading: Promise<void> | null = null;
   _host: ChartHost | null = null;
+  /** The build of the chart on screen: the table view reads its series. */
+  _builder: ChartBuilder | null = null;
+  _tableView: TableView | null = null;
+  /** The table view is shown in place of the chart. */
+  _tableOpen = false;
   _timer: ReturnType<typeof setInterval> | null = null;
   _attached = false;
   _themeKey: string | undefined = undefined;
@@ -303,6 +317,7 @@ export class ChartGrammarCard extends HTMLElement {
   _build(c: CardConfig): void {
     const root = this.shadowRoot || this.attachShadow({ mode: 'open' });
     this._destroyHost();
+    this._builder = null;
     root.innerHTML = TEMPLATE;
     this._part('.header').hidden = !c.name && !c.icon;
     this._part('.name').textContent = c.name || '';
@@ -312,9 +327,59 @@ export class ChartGrammarCard extends HTMLElement {
     else this.style.removeProperty(`${CSS_PREFIX}-icon-color`);
     // Header nodes are made once per config; render only sets their text.
     this._header = new Header(c.header, this._part('.states'));
+    this._buildTable(c);
     // The interval may have changed with the config.
     this._stopTimer();
     this._startTimer();
+  }
+
+  // The corner and the table view of a new shadow DOM: the button shows once a chart is drawn (it needs a build).
+  _buildTable(c: CardConfig): void {
+    const header = Boolean(c.name || c.icon);
+    this._part('.header').className = `header${tableOption(c) ? ' with-actions' : ''}`;
+    this._part('.actions').className = `actions${header ? '' : ' overlay'}`;
+    const box = this._part('.table');
+    box.className = `table${header ? '' : ' overlay'}`;
+    const toggle = this._part('.table-toggle');
+    toggle.setAttribute('aria-pressed', 'false');
+    toggle.addEventListener('click', () => this._showTable(!this._tableOpen));
+    // Escape in the table (or on the pressed button) brings the chart back, with the focus on the button.
+    const escape = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape' || !this._tableOpen) return;
+      e.stopPropagation();
+      this._showTable(false);
+      toggle.focus();
+    };
+    toggle.addEventListener('keydown', escape);
+    box.addEventListener('keydown', escape);
+    this._tableView = new TableView(box);
+    this._tableOpen = false;
+  }
+
+  // The table view in place of the chart, or the chart again; only over a drawn chart.
+  _showTable(open: boolean): void {
+    if (open && !this._builder) return;
+    this._tableOpen = open;
+    this._part('.table-toggle').setAttribute('aria-pressed', String(open));
+    this._part('.chart').hidden = open;
+    this._part('.table').hidden = !open;
+    if (open) this._drawTable();
+    else this._tableView?.clear();
+  }
+
+  // The table of the chart's build: a `definition` from the points of its scene.
+  _drawTable(): void {
+    const c = this._config;
+    const builder = this._builder;
+    if (!c || !builder || !this._tableView) return;
+    this._part('.table').style.height = `${Math.max(c.height || DEFAULT_HEIGHT, MIN_TABLE_HEIGHT)}px`;
+    try {
+      const points = c.definition ? this._host?.getScene()?.points ?? [] : [];
+      this._tableView.render(builder.table(points), textsFor(this._hass?.locale?.language).empty);
+    } catch (e) {
+      console.error(CARD_TAG, e);
+      this._setBadge(e);
+    }
   }
 
   // Asks for fresh data; resolves when the latest request has been served.
@@ -370,21 +435,27 @@ export class ChartGrammarCard extends HTMLElement {
     if (!this._attached || !this._data || !this._range || !c || !this.shadowRoot) return;
     const box = this._part('.chart');
     try {
-      const definition = new ChartBuilder({
+      const fmt = createFormatter(this._hass?.locale);
+      const builder = new ChartBuilder({
         config: c,
         data: this._data,
         range: this._range,
         hass: this._hass,
         entities: homeAssistantEntities(this._hass),
-        fmt: createFormatter(this._hass?.locale),
+        fmt,
         theme: themeFromCss(this),
         customMarks: ChartGrammarCard.customMarks(),
-      }).build();
+      });
+      const definition = builder.build();
+      const texts = textsFor(fmt.language);
+      const described = descriptionOption(c);
+      const ariaDescription = described.kind === 'text' ? described.text : described.kind === 'auto' ? builder.description() : '';
       const options = {
         definition,
         height: c.height || DEFAULT_HEIGHT,
         initialWidth: box.clientWidth || 600,
-        ariaLabel: c.name || 'Chart',
+        ariaLabel: c.name || texts.chart,
+        ...(ariaDescription ? { ariaDescription } : {}),
       };
       box.className = `chart${c.guides === false ? ' edge' : ''}`;
       if (this._host) this._host.update(options);
@@ -392,6 +463,12 @@ export class ChartGrammarCard extends HTMLElement {
         box.replaceChildren();
         this._host = mountChart(box, options);
       }
+      this._builder = builder;
+      const toggle = this._part('.table-toggle');
+      toggle.hidden = !tableOption(c);
+      toggle.setAttribute('aria-label', texts.table);
+      toggle.title = texts.table;
+      if (this._tableOpen) this._drawTable();
       this._setBadge(this._fetchError ?? this._forecastError);
     } catch (e) {
       this._showError(e);
@@ -414,6 +491,7 @@ export class ChartGrammarCard extends HTMLElement {
       return;
     }
     this._setBadge(null);
+    if (this._tableOpen) this._showTable(false);
     const box = this._part('.chart');
     box.className = 'chart error';
     box.textContent = `${CARD_TAG}: ${errorText(e)}`;

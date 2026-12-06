@@ -36,14 +36,58 @@ export const STYLE = `
     --ts-chart-tooltip-font: 13px/1.45 var(--ha-font-family-body, Roboto, sans-serif); }
   .chart.edge { padding: 0; }
   .error { padding: 16px; color: var(--error-color, #db4437); white-space: pre-wrap; font-size: 13px; }
-  .badge { position: absolute; top: 6px; right: 10px; max-width: 60%; padding: 1px 8px; border-radius: 10px;
+  /* The corner: the error badge, then the card's buttons (table view, …) at the top right, in the header row or,
+     without a header, over the chart (buttons shown on hover, keyboard focus and touch screens). */
+  .actions { position: absolute; top: 9px; right: 8px; left: 40%; z-index: 2; display: flex; align-items: center;
+    justify-content: flex-end; gap: 4px; pointer-events: none; }
+  .actions > * { pointer-events: auto; }
+  .actions.overlay { top: 4px; right: 4px; }
+  .header.with-actions { padding-right: 56px; }
+  .badge { min-width: 0; padding: 1px 8px; border-radius: 10px;
     font-size: 11px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     color: var(--error-color, #db4437); background: var(--card-background-color, #fff);
     box-shadow: 0 0 0 1px var(--divider-color, rgba(0, 0, 0, 0.12)); }
   .badge[hidden] { display: none; }
+  .action { flex: 0 0 auto; box-sizing: border-box; width: 40px; height: 40px; margin: 0; padding: 8px; border: 0;
+    border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+    background: transparent; color: var(--secondary-text-color); }
+  .action[hidden] { display: none; }
+  .action svg { display: block; width: 24px; height: 24px; }
+  .action:hover { background: rgba(127, 127, 127, 0.12); }
+  .action:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: -2px; }
+  .action[aria-pressed="true"] { background: rgba(127, 127, 127, 0.2); color: var(--primary-text-color); }
+  .actions.overlay .action { opacity: 0; transition: opacity 0.15s;
+    background: var(${P}-card-background, var(--ha-card-background, var(--card-background-color, #fff))); }
+  ha-card:hover .actions.overlay .action, .actions.overlay .action:focus-visible,
+  .actions.overlay .action[aria-pressed="true"] { opacity: 1; }
+  @media (hover: none) { .actions.overlay .action { opacity: 1; } }
+  .chart[hidden], .table[hidden] { display: none; }
+  /* Inset by a margin, not padding: sticky headers stick to the edge of the scrolled box, with nothing above them. */
+  .table { box-sizing: content-box; overflow: auto; margin: 4px 12px 10px; padding: 0; color: var(--primary-text-color);
+    font: 13px/1.4 var(--ha-font-family-body, Roboto, sans-serif); font-variant-numeric: tabular-nums;
+    --cell-background: var(${P}-card-background, var(--ha-card-background, var(--card-background-color, #fff))); }
+  .table:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: -2px; }
+  .table table { min-width: 100%; border-collapse: separate; border-spacing: 0; }
+  .table caption { caption-side: top; text-align: start; padding: 0 0 4px; font-size: 12px;
+    color: var(--secondary-text-color); }
+  .table.overlay caption { box-sizing: border-box; min-height: 40px; padding-right: 48px; }
+  .table th, .table td { padding: 3px 8px; white-space: nowrap;
+    border-bottom: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12)); }
+  .table thead th { position: sticky; top: 0; z-index: 1; background: var(--cell-background); font-weight: 500;
+    color: var(--secondary-text-color); text-align: end; }
+  .table thead th:first-child { left: 0; z-index: 2; text-align: start; }
+  .table tbody th { position: sticky; left: 0; background: var(--cell-background); font-weight: 400; text-align: start; }
+  .table td { text-align: end; }
 `;
 
-/** The card's shadow DOM: header (icon, name), header states, chart area and error badge. */
+// The table view button's icon: a table (drawn here, no icon font needed), in the button's text color.
+const TABLE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4.5 5.5h15v13h-15z M4.5 10h15 M4.5 14.25h15 M10 5.5v13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"></path></svg>';
+
+/**
+ * The card's shadow DOM: header (icon, name), the corner (error badge, buttons), header states, the chart area and
+ * the table view in its place. The corner comes before the chart, so its buttons come first in the tab order.
+ */
 export const TEMPLATE = `<style>${STYLE}</style><ha-card>
       <div class="header"><div class="icon"><ha-icon></ha-icon></div><div class="name"></div></div>
-      <div class="states"></div><div class="chart"></div><div class="badge" hidden></div></ha-card>`;
+      <div class="actions"><div class="badge" hidden></div><button class="action table-toggle" type="button" aria-pressed="false" hidden>${TABLE_ICON}</button></div>
+      <div class="states"></div><div class="chart"></div><div class="table" role="region" tabindex="0" hidden></div></ha-card>`;

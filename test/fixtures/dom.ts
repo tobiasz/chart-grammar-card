@@ -1,10 +1,22 @@
 // Just enough DOM to run the card element in Node (test/ui/card.test.ts, test/dist.test.ts): a custom element
 // registry, a shadow root built from the card's template (a flat list of elements, found by tag or by class), text,
-// attributes, classes, inline style (also what getComputedStyle reads) and requestAnimationFrame as a queue the
-// test runs by hand.
+// attributes, classes, inline style (also what getComputedStyle reads), event listeners (`dispatch` calls them, a
+// listener may stop the event going on to `stopped`), focus (`focus.element`) and requestAnimationFrame as a queue
+// the test runs by hand.
 
 export const stats = { created: 0 };
 export const frames: (() => void)[] = [];
+/** The element focused last (element.focus()). */
+export const focus: { element: Element | null } = { element: null };
+
+/** A test event: its type and key, and whether a listener stopped it. */
+export interface TestEvent {
+  type: string;
+  key?: string;
+  stopped: boolean;
+  stopPropagation(): void;
+  preventDefault(): void;
+}
 
 /** Runs the queued animation frames. */
 export function runFrames(): void {
@@ -13,6 +25,7 @@ export function runFrames(): void {
 
 class Style {
   display = '';
+  height = '';
   #props = new Map<string, string>();
   setProperty(name: string, value: unknown): void {
     this.#props.set(name, String(value));
@@ -34,7 +47,10 @@ export class Element {
   hidden = false;
   title = '';
   clientWidth = 500;
+  scrollTop = 0;
+  scrollLeft = 0;
   #text = '';
+  #listeners = new Map<string, ((event: TestEvent) => void)[]>();
 
   constructor(tag: string, className = '') {
     this.tagName = tag.toUpperCase();
@@ -61,6 +77,25 @@ export class Element {
   replaceChildren(...nodes: Element[]): void {
     this.#text = '';
     this.children = nodes;
+  }
+  addEventListener(type: string, listener: (event: TestEvent) => void): void {
+    this.#listeners.set(type, [...(this.#listeners.get(type) ?? []), listener]);
+  }
+  removeEventListener(type: string, listener: (event: TestEvent) => void): void {
+    this.#listeners.set(type, (this.#listeners.get(type) ?? []).filter((l) => l !== listener));
+  }
+  /** Calls the listeners of `type` with an event (Escape: {key: 'Escape'}); returns the event. */
+  dispatch(type: string, init: { key?: string } = {}): TestEvent {
+    const event: TestEvent = { type, ...init, stopped: false, stopPropagation() { event.stopped = true; }, preventDefault() {} };
+    for (const listener of this.#listeners.get(type) ?? []) listener(event);
+    return event;
+  }
+  focus(): void {
+    focus.element = this;
+  }
+  /** Every element below this one, depth first. */
+  descendants(): Element[] {
+    return this.children.flatMap((child) => [child, ...child.descendants()]);
   }
 }
 
