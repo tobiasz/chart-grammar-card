@@ -64,6 +64,8 @@ Every file in [`examples/`](examples) is a complete card (tested in CI against a
 | [typical-day](examples/typical-day.yaml) | a typical day: `groupBy` hour with mean and a min–max band |
 | [device-energy-share](examples/device-energy-share.yaml) | the daily energy share per device, `normalize`d and stacked to 100 % |
 
+![Electricity prices from a list attribute, a weather forecast, a 24 h rolling average and a typical day built with groupBy, dark theme](https://raw.githubusercontent.com/tobiasz/chart-grammar-card/main/docs/images/sources-transforms-dark.png)
+
 ![An hourly energy heatmap over four weeks and room temperatures as small multiples, dark theme](https://raw.githubusercontent.com/tobiasz/chart-grammar-card/main/docs/images/heatmap-small-multiples-dark.png)
 
 Colors follow your Home Assistant theme; the same cards in the default light theme:
