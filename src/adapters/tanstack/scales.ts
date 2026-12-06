@@ -107,7 +107,8 @@ function sample(ctx: CardContext, axis: 'x' | 'y', data: Datasets): AxisSample |
     const values = rows.map((r) => (r ? fieldValue(r, field) : r)).filter((v) => v != null);
     if (values.length) return { name, field, values, key: markDatasetKey(ctx, o) };
   }
-  // No mark names a field on the axis: the first "= …" channel on it decides (x: "= new Date(…)" is a time axis).
+  // No mark names a field on the axis: the first "= …" channel on it decides (x: "= new Date(…)" is a time axis),
+  // else the values of a rule on it (ruleX: {values: "= [new Date(range.now)]"} while the datasets are empty).
   for (const [name, o] of dataMarks(ctx)) {
     const read = rowAccessor(ctx, [o[axis], o[`${axis}1`], o[`${axis}2`]].find(isExpression));
     const rows = read && rowsOrNull(ctx, o, data);
@@ -118,6 +119,11 @@ function sample(ctx: CardContext, axis: 'x' | 'y', data: Datasets): AxisSample |
     } catch {
       // the mark reports it
     }
+  }
+  for (const [name, o] of dataMarks(ctx)) {
+    if (!name.endsWith(axis.toUpperCase()) || axisFields(o, axis).length) continue;
+    const values = (rowsOrNull(ctx, o, data) ?? []).filter((r) => r instanceof Date || typeof r === 'number');
+    if (values.length) return { name, field: null, values, key: markDatasetKey(ctx, o) };
   }
   return null;
 }

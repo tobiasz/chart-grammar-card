@@ -379,6 +379,15 @@ describe('lists, forecasts and derived datasets on the chart', () => {
     assert.equal(tooltipOf(spec)([bar]), '00:00\n0,2');
   });
 
+  it('keeps a time axis over the window while a forecast has not arrived yet (a rule at now is all there is)', () => {
+    const config: CardConfig = {
+      data: { f: { forecast: 'weather.home' } },
+      marks: [{ lineY: { data: 'f', x: 't', y: 'temperature' } }, { ruleX: { values: '= [new Date(range.now)]' } }],
+    };
+    const { scene } = build(config, { f: [] });
+    assert.deepEqual(domainOf(scene, 'x').map(Number), [RANGE.start, RANGE.end]);
+  });
+
   it('labels and units of lists, forecasts and derived datasets come from their names, units and unit', () => {
     const lines = (config: CardConfig, data: Datasets): (string | undefined)[] => {
       const spec = builder(config, data).spec();
