@@ -1,5 +1,11 @@
-// What loading datasets needs from the outside: recorded history and statistics, and entity names. Home Assistant
-// provides both (adapters/home-assistant.ts); the shapes here are its data decoded, not its wire format.
+// What loading datasets needs from the outside: recorded history and statistics, entity names and attributes, and
+// weather forecasts, which Home Assistant provides (adapters/home-assistant.ts; the shapes here are its data
+// decoded, not its wire format), and the pipeline's transforms, which TanStack Charts runs
+// (adapters/tanstack/transforms.ts).
+
+import type { ForecastType } from '../domain/config.ts';
+import type { PipelineStep } from '../domain/pipeline.ts';
+import type { Row } from '../domain/rows.ts';
 
 /** One recorded state of an entity. */
 export interface RecordedState {
@@ -46,4 +52,27 @@ export interface EntityInfo {
   friendlyName(entity: string): string | undefined;
   /** The entity's unit of measurement, if it has one. */
   unit(entity: string): string | undefined;
+  /** The current value of one of the entity's attributes (`list:` datasets read lists from them). */
+  attribute(entity: string, name: string): unknown;
+}
+
+/** One item of a weather forecast: `datetime`, `temperature`, `templow`, `condition`, … as Home Assistant sends it. */
+export type ForecastItem = Readonly<Record<string, unknown>>;
+
+export interface ForecastSource {
+  /**
+   * Calls `listener` with every forecast of the entity and type until the returned function is called (and never
+   * after); `onError` when the subscription fails.
+   */
+  subscribe(
+    entity: string,
+    type: ForecastType,
+    listener: (forecast: readonly ForecastItem[]) => void,
+    onError: (error: unknown) => void,
+  ): () => void;
+}
+
+/** Runs one pipeline step over rows. */
+export interface TransformRunner {
+  run(step: PipelineStep, rows: readonly Row[]): readonly Row[];
 }

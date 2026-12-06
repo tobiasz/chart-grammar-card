@@ -1,13 +1,26 @@
-// The Home Assistant side of the ports: history and statistics over the websocket (hass.callWS), entity names and
-// units from hass.states. Also the parts of the `hass` object the card reads.
+// The Home Assistant side of the ports: history and statistics over the websocket (hass.callWS), weather
+// forecasts by subscription (hass.connection), entity names, units and attributes from hass.states. Also the parts
+// of the `hass` object the card reads.
 
-import type { EntityInfo, HistoryQuery, HistorySource, RecordedState, StatisticPoint, StatisticsQuery } from '../application/ports.ts';
-import { ownValue } from '../domain/objects.ts';
+import type {
+  EntityInfo, ForecastItem, ForecastSource, HistoryQuery, HistorySource, RecordedState, StatisticPoint, StatisticsQuery,
+} from '../application/ports.ts';
+import { isRecord, ownValue } from '../domain/objects.ts';
 import type { LocaleSettings } from './format.ts';
 
 export interface HassEntity {
   state: string;
   attributes?: Readonly<Record<string, unknown>>;
+}
+
+/** The parts of home-assistant-js-websocket's Connection the card uses. */
+export interface HassConnection {
+  /** Resolves to the unsubscribe function once Home Assistant has accepted the subscription. */
+  subscribeMessage(
+    callback: (message: unknown) => void,
+    message: Readonly<Record<string, unknown>>,
+    options?: { resubscribe?: boolean },
+  ): Promise<() => unknown>;
 }
 
 /** The parts of Home Assistant's `hass` object the card uses. */
@@ -16,6 +29,7 @@ export interface Hass {
   locale?: LocaleSettings;
   /** False while the websocket is down. */
   connected?: boolean;
+  connection?: HassConnection;
   themes?: { theme?: string; darkMode?: boolean };
   selectedTheme?: { theme?: string } | null;
   callWS(message: Readonly<Record<string, unknown>>): Promise<unknown>;
@@ -90,6 +104,59 @@ export function homeAssistantEntities(hass: Pick<Hass, 'states'> | null | undefi
     unit: (entity) => {
       const unit = attribute(entity, 'unit_of_measurement');
       return unit == null ? undefined : String(unit);
+    },
+    attribute,
+  };
+}
+
+// A weather/subscribe_forecast event: {type, forecast: [...]}; a missing or null forecast reads as none.
+function forecastOf(event: unknown): ForecastItem[] {
+  const forecast = isRecord(event) ? event['forecast'] : undefined;
+  return Array.isArray(forecast) ? forecast.filter(isRecord) : [];
+}
+
+// An unsubscribe call that may throw or reject (the connection is gone, Home Assistant no longer knows the id).
+function quietly(unsubscribe: () => unknown): void {
+  try {
+    Promise.resolve(unsubscribe()).catch(() => {});
+  } catch {
+    // nothing to undo
+  }
+}
+
+/**
+ * Forecasts over weather/subscribe_forecast. The card resubscribes when the connection comes back, so the
+ * library's own resubscription is off; events after unsubscribing are dropped, and a subscription Home Assistant
+ * accepts after that is ended at once.
+ */
+export function homeAssistantForecasts(hass: Pick<Hass, 'connection'>): ForecastSource {
+  return {
+    subscribe(entity, type, listener, onError) {
+      const connection = hass.connection;
+      let active = true;
+      let unsubscribe: (() => unknown) | null = null;
+      if (!connection) {
+        onError(new Error('no websocket connection for weather forecasts'));
+        return () => {};
+      }
+      const message = { type: 'weather/subscribe_forecast', entity_id: entity, forecast_type: type };
+      const onEvent = (event: unknown): void => {
+        if (active) listener(forecastOf(event));
+      };
+      // A promise also when subscribeMessage throws, so every failure reaches onError.
+      new Promise<() => unknown>((resolve) => {
+        resolve(connection.subscribeMessage(onEvent, message, { resubscribe: false }));
+      }).then((unsub) => {
+        if (active) unsubscribe = unsub;
+        else quietly(unsub);
+      }, (e: unknown) => {
+        if (active) onError(e);
+      });
+      return () => {
+        active = false;
+        if (unsubscribe) quietly(unsubscribe);
+        unsubscribe = null;
+      };
     },
   };
 }
