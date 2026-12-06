@@ -6,7 +6,7 @@
     "build": "node build.mjs",
     "dev": "node build.mjs --dev",
     "typecheck": "tsc -p . && tsc -p test",
-    "test": "TZ=Europe/Warsaw node --test \"test/*.test.js\" && TZ=America/New_York node --test \"test/*.test.js\" && TZ=Asia/Kolkata node --test \"test/*.test.js\""
+    "test": "TZ=Europe/Warsaw node --test \"test/**/*.test.ts\" && TZ=America/New_York node --test \"test/**/*.test.ts\" && TZ=Asia/Kolkata node --test \"test/**/*.test.ts\""
   },
   "license": "MIT",
   "type": "module",

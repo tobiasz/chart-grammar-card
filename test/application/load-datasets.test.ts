@@ -1,9 +1,13 @@
+// The dataset use case through the Home Assistant adapter over a fake websocket, so the queries it sends are
+// checked along with the rows it builds.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { fetchData } from '../src/data.js';
-import { createFormatter } from '../src/format.js';
-import { chartWindow, parseDuration, parseOffset } from '../src/time.js';
-import { createFakeHass } from './fixtures/fake-hass.js';
+import { createFormatter } from '../../src/adapters/format.ts';
+import type { Hass } from '../../src/adapters/home-assistant.ts';
+import type { DatasetConfig } from '../../src/domain/config.ts';
+import { chartWindow, type ChartWindow } from '../../src/domain/time.ts';
+import { createFakeHass } from '../fixtures/fake-hass.js';
+import { fetchData as load, type TestHass, type TestRow } from '../fixtures/pipeline.ts';
 
 const PL = createFormatter({ language: 'pl' });
 
@@ -13,51 +17,60 @@ const T0 = new Date(2026, 11, 5, 12).getTime();
 const MIN = 6e4;
 const H = 36e5;
 const D = 864e5;
-const sec = (ms) => ms / 1000;
-const local = (y, m, d, h = 0, min = 0) => new Date(y, m, d, h, min).getTime();
+const sec = (ms: number): number => ms / 1000;
+const local = (y: number, m: number, d: number, h = 0, min = 0): number => new Date(y, m, d, h, min).getTime();
 // 2026 DST changes: US (8.03, 1.11) and EU (29.03, 25.10). Each zone with DST has a 23 h and a 25 h day here.
-const DST_DATES = [[2026, 2, 8], [2026, 2, 29], [2026, 9, 25], [2026, 10, 1]];
+const DST_DATES = [[2026, 2, 8], [2026, 2, 29], [2026, 9, 25], [2026, 10, 1]] as const;
 const HAS_DST = new Date(2026, 0, 1).getTimezoneOffset() !== new Date(2026, 6, 1).getTimezoneOffset();
 
+type Message = Readonly<Record<string, unknown>>;
+interface Recorded {
+  s: string;
+  lu: number;
+  a?: Record<string, unknown>;
+}
+interface RecordingHass extends Hass {
+  calls: Message[];
+}
+
+const ids = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
+const timeOf = (v: unknown): number => Date.parse(String(v));
+const call = (hass: RecordingHass, i: number): Message => hass.calls[i] ?? {};
+
 // Fake hass: records websocket calls, answers history/statistics from fixtures.
-function fakeHass({ history = {}, statistics = {}, states = {} } = {}) {
-  const calls = [];
+function fakeHass({ history = {}, statistics = {}, states = {} }: {
+  history?: Record<string, Recorded[]>;
+  statistics?: Record<string, Record<string, number>[]>;
+  states?: TestHass['states'];
+} = {}): RecordingHass {
+  const calls: Message[] = [];
   return {
     calls,
-    states,
+    states: states as Hass['states'],
     async callWS(msg) {
       calls.push(msg);
-      if (msg.type === 'history/history_during_period') {
-        const out = {};
-        for (const e of msg.entity_ids) if (history[e]) out[e] = history[e];
+      if (msg['type'] === 'history/history_during_period') {
+        const out: Record<string, Recorded[]> = {};
+        for (const e of ids(msg['entity_ids'])) if (history[e]) out[e] = history[e];
         return out;
       }
-      if (msg.type === 'recorder/statistics_during_period') {
-        const out = {};
-        for (const e of msg.statistic_ids) if (statistics[e]) out[e] = statistics[e];
+      if (msg['type'] === 'recorder/statistics_during_period') {
+        const out: Record<string, Record<string, number>[]> = {};
+        for (const e of ids(msg['statistic_ids'])) if (statistics[e]) out[e] = statistics[e];
         return out;
       }
-      throw new Error(`unexpected ${msg.type}`);
+      throw new Error(`unexpected ${String(msg['type'])}`);
     },
   };
 }
 
-const okno = (start, end, now = end) => ({ start, end, now });
+// The datasets of `data`, keyed as in the config (rows in the loose test shape).
+function fetchData<K extends string>(hass: Hass, data: Record<K, DatasetConfig>, w: ChartWindow, labels = PL): Promise<Record<K, TestRow[]>> {
+  return load(hass, data, w, labels) as Promise<Record<K, TestRow[]>>;
+}
 
-describe('duration parsing', () => {
-  it('parses durations', () => {
-    assert.equal(parseDuration('15min', 0), 15 * MIN);
-    assert.equal(parseDuration('24h', 0), 24 * H);
-    assert.equal(parseDuration('7d', 0), 7 * 24 * H);
-    assert.equal(parseDuration('nonsense', 42), 42);
-  });
-  it('parses signed offsets', () => {
-    assert.equal(parseOffset('-1d'), -24 * H);
-    assert.equal(parseOffset('+2h'), 2 * H);
-    assert.equal(parseOffset('30min'), 30 * MIN);
-    assert.equal(parseOffset(undefined), 0);
-  });
-});
+const okno = (start: number, end: number, now = end): ChartWindow => ({ start, end, now });
+const rel = (rows: readonly TestRow[], t0: number, unit = MIN): [number, unknown][] => rows.map((r) => [(+r.t - t0) / unit, r.v]);
 
 describe('history', () => {
   it('returns raw points with derived fields and friendly name', async () => {
@@ -65,37 +78,37 @@ describe('history', () => {
       history: { 'sensor.t': [{ s: '21.5', lu: sec(T0) }, { s: '22', lu: sec(T0 + 30 * MIN) }] },
       states: { 'sensor.t': { attributes: { friendly_name: 'Living room' } } },
     });
-    const d = await fetchData(hass, { t: { history: 'sensor.t' } }, okno(T0, T0 + H), PL);
+    const d = await fetchData(hass, { t: { history: 'sensor.t' } }, okno(T0, T0 + H));
     // the last state holds until the data end: a final point at the window end (= now)
-    assert.deepEqual(d.t.map((r) => [(r.t - T0) / MIN, r.v]), [[0, 21.5], [30, 22], [60, 22]]);
-    assert.equal(d.t[0].series, 'Living room');
-    assert.equal(d.t[0].hour, 12);
-    assert.equal(d.t[0].day, '5.12');
-    assert.equal(d.t[0].weekday, 'sob.');
-    assert.ok(d.t[0].t instanceof Date);
+    assert.deepEqual(d.t.map((r) => [(+r.t - T0) / MIN, r.v]), [[0, 21.5], [30, 22], [60, 22]]);
+    assert.equal(d.t[0]?.series, 'Living room');
+    assert.equal(d.t[0]?.hour, 12);
+    assert.equal(d.t[0]?.day, '5.12');
+    assert.equal(d.t[0]?.weekday, 'sob.');
+    assert.ok(d.t[0]?.t instanceof Date);
   });
 
   it('clamps the first point to the window start', async () => {
     const hass = fakeHass({ history: { 'sensor.t': [{ s: '20', lu: sec(T0 - 5 * H) }] } });
-    const d = await fetchData(hass, { t: { history: 'sensor.t' } }, okno(T0, T0 + H), PL);
-    assert.equal(d.t[0].t.getTime(), T0);
+    const d = await fetchData(hass, { t: { history: 'sensor.t' } }, okno(T0, T0 + H));
+    assert.equal(d.t[0]?.t.getTime(), T0);
   });
 
   it('resamples into aligned buckets and carries the last value forward', async () => {
     const hass = fakeHass({
       history: { 'sensor.t': [{ s: '10', lu: sec(T0 + 1 * MIN) }, { s: '20', lu: sec(T0 + 5 * MIN) }, { s: '40', lu: sec(T0 + 20 * MIN) }] },
     });
-    const d = await fetchData(hass, { t: { history: 'sensor.t', resample: '15min' } }, okno(T0, T0 + 45 * MIN), PL);
+    const d = await fetchData(hass, { t: { history: 'sensor.t', resample: '15min' } }, okno(T0, T0 + 45 * MIN));
     assert.deepEqual(d.t.map((r) => [(r.t.getTime() - T0) / MIN, r.v]), [[0, 15], [15, 40], [30, 40], [45, 40]]);
   });
 
   it('supports resample func and fill modes', async () => {
     const history = { 'sensor.t': [{ s: '10', lu: sec(T0) }, { s: '30', lu: sec(T0 + 5 * MIN) }] };
-    const max = await fetchData(fakeHass({ history }), { t: { history: 'sensor.t', resample: { every: '15min', func: 'max' } } }, okno(T0, T0 + 30 * MIN), PL);
+    const max = await fetchData(fakeHass({ history }), { t: { history: 'sensor.t', resample: { every: '15min', func: 'max' } } }, okno(T0, T0 + 30 * MIN));
     assert.deepEqual(max.t.map((r) => r.v), [30, 30, 30]);
-    const nul = await fetchData(fakeHass({ history }), { t: { history: 'sensor.t', resample: { every: '15min', fill: 'null' } } }, okno(T0, T0 + 30 * MIN), PL);
+    const nul = await fetchData(fakeHass({ history }), { t: { history: 'sensor.t', resample: { every: '15min', fill: 'null' } } }, okno(T0, T0 + 30 * MIN));
     assert.deepEqual(nul.t.map((r) => r.v), [20, null, null]);
-    const zero = await fetchData(fakeHass({ history }), { t: { history: 'sensor.t', resample: { every: '15min', fill: 'zero' } } }, okno(T0, T0 + 30 * MIN), PL);
+    const zero = await fetchData(fakeHass({ history }), { t: { history: 'sensor.t', resample: { every: '15min', fill: 'zero' } } }, okno(T0, T0 + 30 * MIN));
     assert.deepEqual(zero.t.map((r) => r.v), [20, 0, 0]);
   });
 
@@ -103,13 +116,13 @@ describe('history', () => {
     const hass = fakeHass({
       history: { 'sensor.t': [{ s: '5', lu: sec(T0) }, { s: 'unavailable', lu: sec(T0 + 16 * MIN) }, { s: '0', lu: sec(T0 + 31 * MIN) }, { s: '8', lu: sec(T0 + 46 * MIN) }] },
     });
-    const d = await fetchData(hass, { t: { history: 'sensor.t', transform: 'v > 0 ? v : null', resample: '15min' } }, okno(T0, T0 + 60 * MIN), PL);
+    const d = await fetchData(hass, { t: { history: 'sensor.t', transform: 'v > 0 ? v : null', resample: '15min' } }, okno(T0, T0 + 60 * MIN));
     assert.deepEqual(d.t.map((r) => r.v), [5, null, null, 8, 8]);
   });
 
   it('applies transform before resample and filter last', async () => {
     const hass = fakeHass({ history: { 'sensor.p': [{ s: '1500', lu: sec(T0) }, { s: '500', lu: sec(T0 + 20 * MIN) }] } });
-    const d = await fetchData(hass, { p: { history: 'sensor.p', transform: 'v / 1000', resample: '15min', filter: 'v > 1' } }, okno(T0, T0 + 30 * MIN), PL);
+    const d = await fetchData(hass, { p: { history: 'sensor.p', transform: 'v / 1000', resample: '15min', filter: 'v > 1' } }, okno(T0, T0 + 30 * MIN));
     assert.deepEqual(d.p.map((r) => r.v), [1.5]);
   });
 
@@ -117,7 +130,7 @@ describe('history', () => {
     const hass = fakeHass({
       history: { 'sensor.a': [{ s: '1', lu: sec(T0) }], 'sensor.b': [{ s: '2', lu: sec(T0) }] },
     });
-    const d = await fetchData(hass, { x: { history: ['sensor.a', 'sensor.b'], names: { 'sensor.a': 'A', 'sensor.b': 'B' } } }, okno(T0, T0 + H), PL);
+    const d = await fetchData(hass, { x: { history: ['sensor.a', 'sensor.b'], names: { 'sensor.a': 'A', 'sensor.b': 'B' } } }, okno(T0, T0 + H));
     assert.deepEqual(d.x.map((r) => [r.series, r.v]), [['A', 1], ['A', 1], ['B', 2], ['B', 2]]);
   });
 
@@ -129,74 +142,70 @@ describe('history', () => {
       hass,
       { moc: { history: { pv: 'sensor.pv', dom: 'sensor.dom' }, resample: '30min', transform: { dom: 'v / 1000' } } },
       okno(T0, T0 + H),
-      PL,
     );
-    assert.deepEqual(d.moc.map((r) => [r.pv, r.dom]), [[2, 1.5], [2, 1.5], [2, 1.5]]);
+    assert.deepEqual(d.moc.map((r) => [r['pv'], r['dom']]), [[2, 1.5], [2, 1.5], [2, 1.5]]);
     // the same instant is the same Date object across datasets (grouped tooltip relies on it)
     const d2 = await fetchData(
       fakeHass({ history: { 'sensor.a': [{ s: '1', lu: sec(T0) }], 'sensor.b': [{ s: '2', lu: sec(T0) }] } }),
       { a: { history: 'sensor.a', resample: '30min' }, b: { history: 'sensor.b', resample: '30min' } },
       okno(T0, T0 + H),
-      PL,
     );
-    assert.equal(d2.a[1].t, d2.b[1].t);
+    assert.equal(d2.a[1]?.t, d2.b[1]?.t);
   });
 
   it('reads attribute history and requests attributes', async () => {
     const hass = fakeHass({ history: { 'climate.x': [{ s: 'heat', a: { temperature: 21 }, lu: sec(T0) }] } });
-    const d = await fetchData(hass, { goal: { history: 'climate.x', attribute: 'temperature' } }, okno(T0, T0 + H), PL);
-    assert.equal(d.goal[0].v, 21);
-    assert.equal(hass.calls[0].no_attributes, false);
+    const d = await fetchData(hass, { goal: { history: 'climate.x', attribute: 'temperature' } }, okno(T0, T0 + H));
+    assert.equal(d.goal[0]?.v, 21);
+    assert.equal(call(hass, 0)['no_attributes'], false);
   });
 
   it('makes intervals from matching states, open interval ends at now', async () => {
     const hass = fakeHass({
       history: { 'switch.x': [{ s: 'off', lu: sec(T0) }, { s: 'on', lu: sec(T0 + 10 * MIN) }, { s: 'off', lu: sec(T0 + 20 * MIN) }, { s: 'on', lu: sec(T0 + 40 * MIN) }] },
     });
-    const d = await fetchData(hass, { on: { history: 'switch.x', as: 'intervals', when: 'on' } }, okno(T0, T0 + 2 * H, T0 + H), PL);
-    assert.deepEqual(d.on.map((r) => [(r.start - T0) / MIN, (r.end - T0) / MIN]), [[10, 20], [40, 60]]);
+    const d = await fetchData(hass, { on: { history: 'switch.x', as: 'intervals', when: 'on' } }, okno(T0, T0 + 2 * H, T0 + H));
+    assert.deepEqual(d.on.map((r) => [(+r.start - T0) / MIN, (+r.end - T0) / MIN]), [[10, 20], [40, 60]]);
   });
 
   it('keeps future part of the window empty', async () => {
     const hass = fakeHass({ history: { 'sensor.t': [{ s: '1', lu: sec(T0) }] } });
-    const d = await fetchData(hass, { t: { history: 'sensor.t', resample: '30min' } }, okno(T0, T0 + 4 * H, T0 + H), PL);
-    assert.equal(d.t.at(-1).t.getTime(), T0 + H);
-    assert.equal(Date.parse(hass.calls[0].end_time), T0 + H);
+    const d = await fetchData(hass, { t: { history: 'sensor.t', resample: '30min' } }, okno(T0, T0 + 4 * H, T0 + H));
+    assert.equal(d.t.at(-1)?.t.getTime(), T0 + H);
+    assert.equal(timeOf(call(hass, 0)['end_time']), T0 + H);
   });
 
   it('overlays an offset dataset onto the current window', async () => {
     const hass = fakeHass({ history: { 'sensor.t': [{ s: '3', lu: sec(T0 - 24 * H + 10 * MIN) }] } });
-    const d = await fetchData(hass, { w: { history: 'sensor.t', offset: '-1d' } }, okno(T0, T0 + H), PL);
-    assert.equal(Date.parse(hass.calls[0].start_time), T0 - 24 * H);
-    assert.equal(Date.parse(hass.calls[0].end_time), T0 + H - 24 * H);
-    assert.equal(d.w[0].t.getTime(), T0 + 10 * MIN);
+    const d = await fetchData(hass, { w: { history: 'sensor.t', offset: '-1d' } }, okno(T0, T0 + H));
+    assert.equal(timeOf(call(hass, 0)['start_time']), T0 - 24 * H);
+    assert.equal(timeOf(call(hass, 0)['end_time']), T0 + H - 24 * H);
+    assert.equal(d.w[0]?.t.getTime(), T0 + 10 * MIN);
   });
 
   it('queries once per offset', async () => {
     const hass = fakeHass({ history: { 'sensor.t': [{ s: '1', lu: sec(T0) }] } });
-    await fetchData(hass, { a: { history: 'sensor.t' }, b: { history: 'sensor.t' }, c: { history: 'sensor.t', offset: '-1d' } }, okno(T0, T0 + H), PL);
+    await fetchData(hass, { a: { history: 'sensor.t' }, b: { history: 'sensor.t' }, c: { history: 'sensor.t', offset: '-1d' } }, okno(T0, T0 + H));
     assert.equal(hass.calls.length, 2);
   });
 });
 
 describe('resample', () => {
-  const rel = (d, t0, unit = MIN) => d.map((r) => [(r.t - t0) / unit, r.v]);
-
   it('carries the last state of a bucket, not its aggregate (fill: last)', async () => {
     // A washer: 5 → 1800 → 2100 → 400 → 0 W within 14 minutes, then off.
     const t0 = local(2026, 11, 5, 20);
-    const states = [[0, '5'], [2, '1800'], [5, '2100'], [9, '400'], [14, '0']];
+    const states = [[0, '5'], [2, '1800'], [5, '2100'], [9, '400'], [14, '0']] as const;
     const hass = fakeHass({ history: { 'sensor.washer': states.map(([m, v]) => ({ s: v, lu: sec(t0 + m * MIN) })) } });
-    const d = await fetchData(hass, { p: { history: 'sensor.washer', resample: '15min' } }, okno(t0, t0 + H), PL);
+    const d = await fetchData(hass, { p: { history: 'sensor.washer', resample: '15min' } }, okno(t0, t0 + H));
     assert.deepEqual(rel(d.p, t0), [[0, 861], [15, 0], [30, 0], [45, 0], [60, 0]]);
     // max: the bucket shows the peak, the next ones the state it ended in
-    const max = await fetchData(hass, { p: { history: 'sensor.washer', resample: { every: '15min', func: 'max' } } }, okno(t0, t0 + 30 * MIN), PL);
+    const max = await fetchData(hass, { p: { history: 'sensor.washer', resample: { every: '15min', func: 'max' } } }, okno(t0, t0 + 30 * MIN));
     assert.deepEqual(max.p.map((r) => r.v), [2100, 0, 0]);
   });
 
   it('carries null when a bucket ends unavailable', async () => {
     const hass = fakeHass({ history: { 'sensor.t': [{ s: '5', lu: sec(T0) }, { s: 'unavailable', lu: sec(T0 + 10 * MIN) }, { s: '8', lu: sec(T0 + 35 * MIN) }] } });
-    const d = await fetchData(hass, { t: { history: 'sensor.t', resample: '15min' } }, okno(T0, T0 + 45 * MIN), PL);
+    const d = await fetchData(hass, { t: { history: 'sensor.t', resample: '15min' } }, okno(T0, T0 + 45 * MIN));
     assert.deepEqual(rel(d.t, T0), [[0, 5], [15, null], [30, 8], [45, 8]]);
   });
 
@@ -204,7 +213,7 @@ describe('resample', () => {
     // Window start at an odd time: Tuesday 1.12 07:37 local, 16 days.
     const s = local(2026, 11, 1, 7, 37);
     const hass = fakeHass({ history: { 'sensor.t': [{ s: '1', lu: sec(s - D) }] } });
-    const cases = {
+    const cases: Record<string, [number | null, (d: Date) => boolean]> = {
       '15min': [local(2026, 11, 1, 7, 30), (d) => d.getMinutes() % 15 === 0],
       '1h': [local(2026, 11, 1, 7), (d) => d.getMinutes() === 0],
       '6h': [local(2026, 11, 1, 6), (d) => d.getHours() % 6 === 0 && d.getMinutes() === 0],
@@ -214,35 +223,35 @@ describe('resample', () => {
       '2d': [null, (d) => d.getHours() === 0 && d.getMinutes() === 0],
     };
     for (const [every, [first, aligned]] of Object.entries(cases)) {
-      const d = await fetchData(hass, { t: { history: 'sensor.t', resample: every } }, okno(s, s + 16 * D, s + 30 * D), PL);
+      const d = await fetchData(hass, { t: { history: 'sensor.t', resample: every } }, okno(s, s + 16 * D, s + 30 * D));
       assert.ok(d.t.length > 1, every);
-      if (first !== null) assert.equal(d.t[0].t.getTime(), first, `${every}: first bucket ${d.t[0].t}`);
+      if (first !== null) assert.equal(d.t[0]?.t.getTime(), first, `${every}: first bucket ${d.t[0]?.t}`);
       for (const r of d.t) assert.ok(aligned(r.t) && r.t.getSeconds() === 0, `${every}: bucket at ${r.t}`);
     }
     // 1d: one bucket per local day, labelled with its own day
-    const days = await fetchData(hass, { t: { history: 'sensor.t', resample: { every: '1d', func: 'max' } } }, okno(local(2026, 11, 1), local(2026, 11, 4), local(2026, 11, 10)), PL);
+    const days = await fetchData(hass, { t: { history: 'sensor.t', resample: { every: '1d', func: 'max' } } }, okno(local(2026, 11, 1), local(2026, 11, 4), local(2026, 11, 10)));
     assert.deepEqual(days.t.map((r) => r.day), ['1.12', '2.12', '3.12']);
   });
 
   it('keeps local boundaries on DST days (23 or 25 hourly buckets, 6 h at 0/6/12/18)', async () => {
-    const counts = [];
+    const counts: number[] = [];
     for (const [y, m, dd] of DST_DATES) {
       const start = local(y, m, dd);
       const end = local(y, m, dd + 1);
       const hass = fakeHass({ history: { 'sensor.t': [{ s: '1', lu: sec(start - H) }, { s: '2', lu: sec(start + 12 * H) }] } });
-      const past = (every) => fetchData(hass, { t: { history: 'sensor.t', resample: every } }, okno(start, end, end + 5 * H), PL).then((d) => d.t);
+      const past = (every: string): Promise<TestRow[]> => fetchData(hass, { t: { history: 'sensor.t', resample: every } }, okno(start, end, end + 5 * H)).then((d) => d.t);
       const hourly = await past('1h');
       assert.equal(hourly.length, (end - start) / H);
-      assert.equal(hourly[0].t.getTime(), start);
+      assert.equal(hourly[0]?.t.getTime(), start);
       hourly.forEach((r, i) => {
         assert.equal(r.t.getMinutes(), 0);
-        if (i) assert.equal(r.t - hourly[i - 1].t, H);
+        if (i) assert.equal(+r.t - Number(hourly[i - 1]?.t), H);
       });
       counts.push(hourly.length);
       assert.equal((await past('15min')).length, (end - start) / (15 * MIN));
       assert.deepEqual((await past('6h')).map((r) => r.t.getHours()), [0, 6, 12, 18]);
       // daily buckets over a week around the change: every one at local midnight
-      const week = await fetchData(hass, { t: { history: 'sensor.t', resample: '1d' } }, okno(local(y, m, dd - 3), local(y, m, dd + 4), local(y, m, dd + 9)), PL);
+      const week = await fetchData(hass, { t: { history: 'sensor.t', resample: '1d' } }, okno(local(y, m, dd - 3), local(y, m, dd + 4), local(y, m, dd + 9)));
       assert.deepEqual(week.t.map((r) => r.t.getTime()), [-3, -2, -1, 0, 1, 2, 3].map((k) => local(y, m, dd + k)));
     }
     if (HAS_DST) assert.ok(counts.includes(23) && counts.includes(25), `no DST day exercised: ${counts}`);
@@ -252,27 +261,27 @@ describe('resample', () => {
     const s = local(2026, 11, 4);
     const e = local(2026, 11, 5);
     const hass = fakeHass({ history: { 'sensor.t': [{ s: '1', lu: sec(s - H) }] } });
-    const run = (now) => fetchData(hass, { t: { history: 'sensor.t', resample: '1h' } }, okno(s, e, now), PL).then((d) => d.t);
+    const run = (now: number): Promise<TestRow[]> => fetchData(hass, { t: { history: 'sensor.t', resample: '1h' } }, okno(s, e, now)).then((d) => d.t);
     // a past window (yesterday): 24 buckets, none at the next midnight (outside the domain)
     const past = await run(e + 5 * H);
     assert.equal(past.length, 24);
-    assert.equal(past.at(-1).t.getTime(), local(2026, 11, 4, 23));
-    assert.equal(past.at(-1).day, '4.12');
+    assert.equal(past.at(-1)?.t.getTime(), local(2026, 11, 4, 23));
+    assert.equal(past.at(-1)?.day, '4.12');
     // a window ending now, exactly on a boundary: the bucket at now holds the current state
     const live = await run(e);
     assert.equal(live.length, 25);
-    assert.equal(live.at(-1).t.getTime(), e);
+    assert.equal(live.at(-1)?.t.getTime(), e);
     // a window ending in the future: buckets up to the one containing now
-    assert.equal((await run(s + 12 * H)).at(-1).t.getTime(), s + 12 * H);
-    assert.equal((await run(s + 12 * H + 20 * MIN)).at(-1).t.getTime(), s + 12 * H);
+    assert.equal((await run(s + 12 * H)).at(-1)?.t.getTime(), s + 12 * H);
+    assert.equal((await run(s + 12 * H + 20 * MIN)).at(-1)?.t.getTime(), s + 12 * H);
   });
 
   it('reduces buckets with hundreds of thousands of values', async () => {
     const n = 200000;
     const rows = Array.from({ length: n }, (_, i) => ({ s: String((i * 7919) % 1000), lu: sec(T0 + i * 10) }));
     const hass = fakeHass({ history: { 'sensor.fast': rows } });
-    for (const [func, v] of [['min', 0], ['max', 999], ['sum', ((n / 1000) * 999 * 1000) / 2]]) {
-      const d = await fetchData(hass, { x: { history: 'sensor.fast', resample: { every: '1h', func } } }, okno(T0, T0 + H, T0 + 2 * H), PL);
+    for (const [func, v] of [['min', 0], ['max', 999], ['sum', ((n / 1000) * 999 * 1000) / 2]] as const) {
+      const d = await fetchData(hass, { x: { history: 'sensor.fast', resample: { every: '1h', func } } }, okno(T0, T0 + H, T0 + 2 * H));
       assert.deepEqual(d.x.map((r) => r.v), [v], func);
     }
   });
@@ -294,12 +303,12 @@ describe('dataset span and the shared history query', () => {
       recent: { history: 'sensor.t', span: '2h' },
       hourly: { history: 'sensor.t', span: '2h', resample: '1h' },
       on: { history: 'switch.x', span: '2h', as: 'intervals' },
-    }, okno(start, T0), PL);
+    }, okno(start, T0));
     assert.equal(hass.calls.length, 1);
-    assert.equal(Date.parse(hass.calls[0].start_time), start);
-    assert.deepEqual(d.recent.map((r) => [(r.t - s0) / H, r.v]), [[0, 22], [1, 23], [2, 23]]);
-    assert.deepEqual(d.hourly.map((r) => [(r.t - s0) / H, r.v]), [[0, 22], [1, 23], [2, 23]]);
-    assert.deepEqual(d.on.map((r) => [(r.start - s0) / H, (r.end - s0) / H]), [[1, 2]]);
+    assert.equal(timeOf(call(hass, 0)['start_time']), start);
+    assert.deepEqual(d.recent.map((r) => [(+r.t - s0) / H, r.v]), [[0, 22], [1, 23], [2, 23]]);
+    assert.deepEqual(d.hourly.map((r) => [(+r.t - s0) / H, r.v]), [[0, 22], [1, 23], [2, 23]]);
+    assert.deepEqual(d.on.map((r) => [(+r.start - s0) / H, (+r.end - s0) / H]), [[1, 2]]);
     assert.equal(d.all.filter((r) => r.entity === 'sensor.t').length, 25);
   });
 
@@ -307,17 +316,18 @@ describe('dataset span and the shared history query', () => {
     const now = local(2026, 11, 5, 14, 37);
     const range = chartWindow({ span: { length: '24h', start: 'day' } }, now);
     assert.deepEqual([range.start, range.end], [local(2026, 11, 5), local(2026, 11, 6)]);
-    const history = (msg) => ({
-      'sensor.t': [{ s: '1', lu: sec(Date.parse(msg.start_time)) }, { s: '2', lu: sec(now - 3 * H) }, { s: '3', lu: sec(now - H) }],
+    const history = (msg: Message): Record<string, Recorded[]> => ({
+      'sensor.t': [{ s: '1', lu: sec(timeOf(msg['start_time'])) }, { s: '2', lu: sec(now - 3 * H) }, { s: '3', lu: sec(now - H) }],
     });
-    const hass = { states: {}, calls: [], async callWS(msg) { this.calls.push(msg); return history(msg); } };
+    const calls: Message[] = [];
+    const hass: RecordingHass = { states: {}, calls, async callWS(msg) { calls.push(msg); return history(msg); } };
     const expected = [[-6, 1], [-3, 2], [-1, 3], [0, 3]];
-    const alone = await fetchData(hass, { last6h: { history: 'sensor.t', span: '6h' } }, range, PL);
-    assert.deepEqual(alone.last6h.map((r) => [(r.t - now) / H, r.v]), expected);
-    assert.equal(Date.parse(hass.calls[0].start_time), now - 6 * H);
-    const both = await fetchData(hass, { all: { history: 'sensor.t' }, last6h: { history: 'sensor.t', span: '6h' } }, range, PL);
-    assert.deepEqual(both.last6h.map((r) => [(r.t - now) / H, r.v]), expected);
-    assert.ok(both.all.every((r) => r.t <= now));
+    const alone = await fetchData(hass, { last6h: { history: 'sensor.t', span: '6h' } }, range);
+    assert.deepEqual(alone.last6h.map((r) => [(+r.t - now) / H, r.v]), expected);
+    assert.equal(timeOf(call(hass, 0)['start_time']), now - 6 * H);
+    const both = await fetchData(hass, { all: { history: 'sensor.t' }, last6h: { history: 'sensor.t', span: '6h' } }, range);
+    assert.deepEqual(both.last6h.map((r) => [(+r.t - now) / H, r.v]), expected);
+    assert.ok(both.all.every((r) => +r.t <= now));
   });
 
   it('matches the full dataset of the realistic fake hass', async () => {
@@ -328,17 +338,17 @@ describe('dataset span and the shared history query', () => {
       all: { history: 'sensor.house_power' },
       recent: { history: 'sensor.house_power', span: '2h' },
       quarters: { history: 'sensor.house_power', span: '2h', resample: '15min' },
-    }, range, PL);
+    }, range);
     const s0 = now - 2 * H;
     const times = d.recent.map((r) => r.t.getTime());
     assert.equal(times[0], s0);
     assert.equal(times.at(-1), now);
-    assert.ok(times.every((t, i) => !i || t > times[i - 1]), 'strictly increasing');
+    assert.ok(times.every((t, i) => !i || t > Number(times[i - 1])), 'strictly increasing');
     // the state at s0 is the last state of the full dataset at or before s0
-    const before = d.all.filter((r) => r.t <= s0).at(-1);
-    assert.equal(d.recent[0].v, before.v);
-    assert.deepEqual(d.recent.slice(1, -1).map((r) => r.v), d.all.filter((r) => r.t > s0 && r.t < now).map((r) => r.v));
-    assert.equal(d.quarters[0].t.getTime(), s0);
+    const before = d.all.filter((r) => +r.t <= s0).at(-1);
+    assert.equal(d.recent[0]?.v, before?.v);
+    assert.deepEqual(d.recent.slice(1, -1).map((r) => r.v), d.all.filter((r) => +r.t > s0 && +r.t < now).map((r) => r.v));
+    assert.equal(d.quarters[0]?.t.getTime(), s0);
     assert.equal(d.quarters.length, 9);
   });
 });
@@ -346,19 +356,19 @@ describe('dataset span and the shared history query', () => {
 describe('raw history ends at the data end', () => {
   it('adds the last state at the window end, or at now when the window ends in the future', async () => {
     const hass = fakeHass({ history: { 'sensor.t': [{ s: '20', lu: sec(T0 - 5 * H) }, { s: '21', lu: sec(T0 + 10 * MIN) }] } });
-    const past = await fetchData(hass, { t: { history: 'sensor.t' } }, okno(T0, T0 + 3 * H, T0 + 5 * H), PL);
-    assert.deepEqual(past.t.map((r) => [(r.t - T0) / MIN, r.v]), [[0, 20], [10, 21], [180, 21]]);
-    const future = await fetchData(hass, { t: { history: 'sensor.t', transform: 'v * 10' } }, okno(T0, T0 + 3 * H, T0 + H), PL);
-    assert.deepEqual(future.t.map((r) => [(r.t - T0) / MIN, r.v]), [[0, 200], [10, 210], [60, 210]]);
+    const past = await fetchData(hass, { t: { history: 'sensor.t' } }, okno(T0, T0 + 3 * H, T0 + 5 * H));
+    assert.deepEqual(past.t.map((r) => [(+r.t - T0) / MIN, r.v]), [[0, 20], [10, 21], [180, 21]]);
+    const future = await fetchData(hass, { t: { history: 'sensor.t', transform: 'v * 10' } }, okno(T0, T0 + 3 * H, T0 + H));
+    assert.deepEqual(future.t.map((r) => [(+r.t - T0) / MIN, r.v]), [[0, 200], [10, 210], [60, 210]]);
   });
 
   it('does not extend a gap, and shifts the end of an offset dataset', async () => {
     const gap = fakeHass({ history: { 'sensor.t': [{ s: '1', lu: sec(T0) }, { s: 'unavailable', lu: sec(T0 + 10 * MIN) }] } });
-    const d = await fetchData(gap, { t: { history: 'sensor.t' } }, okno(T0, T0 + H), PL);
-    assert.deepEqual(d.t.map((r) => [(r.t - T0) / MIN, r.v]), [[0, 1], [10, null]]);
+    const d = await fetchData(gap, { t: { history: 'sensor.t' } }, okno(T0, T0 + H));
+    assert.deepEqual(d.t.map((r) => [(+r.t - T0) / MIN, r.v]), [[0, 1], [10, null]]);
     const offset = fakeHass({ history: { 'sensor.t': [{ s: '3', lu: sec(T0 - 24 * H + 10 * MIN) }] } });
-    const w = await fetchData(offset, { w: { history: 'sensor.t', offset: '-1d' } }, okno(T0, T0 + H), PL);
-    assert.deepEqual(w.w.map((r) => [(r.t - T0) / MIN, r.v]), [[10, 3], [60, 3]]);
+    const w = await fetchData(offset, { w: { history: 'sensor.t', offset: '-1d' } }, okno(T0, T0 + H));
+    assert.deepEqual(w.w.map((r) => [(+r.t - T0) / MIN, r.v]), [[10, 3], [60, 3]]);
   });
 });
 
@@ -367,16 +377,16 @@ describe('intervals', () => {
     const hass = fakeHass({
       history: { 'climate.x': [{ s: 'off', lu: sec(T0) }, { s: 'heat', lu: sec(T0 + 10 * MIN) }, { s: 'heat', lu: sec(T0 + 15 * MIN) }, { s: 'cool', lu: sec(T0 + 20 * MIN) }, { s: 'off', lu: sec(T0 + 30 * MIN) }, { s: 'cool', lu: sec(T0 + 40 * MIN) }] },
     });
-    const d = await fetchData(hass, { m: { history: 'climate.x', as: 'intervals', when: ['heat', 'cool'] } }, okno(T0, T0 + H), PL);
-    assert.deepEqual(d.m.map((r) => [(r.start - T0) / MIN, (r.end - T0) / MIN, r.state]), [[10, 20, 'heat'], [20, 30, 'cool'], [40, 60, 'cool']]);
+    const d = await fetchData(hass, { m: { history: 'climate.x', as: 'intervals', when: ['heat', 'cool'] } }, okno(T0, T0 + H));
+    assert.deepEqual(d.m.map((r) => [(+r.start - T0) / MIN, (+r.end - T0) / MIN, r.state]), [[10, 20, 'heat'], [20, 30, 'cool'], [40, 60, 'cool']]);
   });
 
   it('reads when: true / false (unquoted on / off in a YAML-mode dashboard) as on / off', async () => {
     const hass = fakeHass({ history: { 'switch.x': [{ s: 'on', lu: sec(T0) }, { s: 'off', lu: sec(T0 + 20 * MIN) }] } });
-    const on = await fetchData(hass, { m: { history: 'switch.x', as: 'intervals', when: true } }, okno(T0, T0 + H), PL);
-    assert.deepEqual(on.m.map((r) => [(r.start - T0) / MIN, (r.end - T0) / MIN, r.state]), [[0, 20, 'on']]);
-    const off = await fetchData(hass, { m: { history: 'switch.x', as: 'intervals', when: [false] } }, okno(T0, T0 + H), PL);
-    assert.deepEqual(off.m.map((r) => [(r.start - T0) / MIN, (r.end - T0) / MIN, r.state]), [[20, 60, 'off']]);
+    const on = await fetchData(hass, { m: { history: 'switch.x', as: 'intervals', when: true } }, okno(T0, T0 + H));
+    assert.deepEqual(on.m.map((r) => [(+r.start - T0) / MIN, (+r.end - T0) / MIN, r.state]), [[0, 20, 'on']]);
+    const off = await fetchData(hass, { m: { history: 'switch.x', as: 'intervals', when: [false] } }, okno(T0, T0 + H));
+    assert.deepEqual(off.m.map((r) => [(+r.start - T0) / MIN, (+r.end - T0) / MIN, r.state]), [[20, 60, 'off']]);
   });
 });
 
@@ -388,14 +398,14 @@ describe('wide rows', () => {
         'sensor.house': [{ s: '5', lu: sec(T0 + 10 * MIN) }, { s: 'unavailable', lu: sec(T0 + 70 * MIN) }],
       },
     });
-    const d = await fetchData(hass, { m: { history: { pv: 'sensor.pv', house: 'sensor.house' } } }, okno(T0, T0 + 2 * H, T0 + 5 * H), PL);
-    assert.deepEqual(d.m.map((r) => [(r.t - T0) / MIN, r.pv, r.house]), [[0, 0, undefined], [10, 0, 5], [60, 1, 5], [70, 1, null], [120, 1, null]]);
+    const d = await fetchData(hass, { m: { history: { pv: 'sensor.pv', house: 'sensor.house' } } }, okno(T0, T0 + 2 * H, T0 + 5 * H));
+    assert.deepEqual(d.m.map((r) => [(+r.t - T0) / MIN, r['pv'], r['house']]), [[0, 0, undefined], [10, 0, 5], [60, 1, 5], [70, 1, null], [120, 1, null]]);
   });
 
   it('does not invent missing statistics periods', async () => {
     const hass = fakeHass({ statistics: { 'sensor.a': [{ start: T0, mean: 1 }, { start: T0 + H, mean: 2 }], 'sensor.b': [{ start: T0, mean: 5 }] } });
-    const d = await fetchData(hass, { s: { statistics: { a: 'sensor.a', b: 'sensor.b' } } }, okno(T0, T0 + 2 * H), PL);
-    assert.deepEqual(d.s.map((r) => [(r.t - T0) / H, r.a, r.b]), [[0, 1, 5], [1, 2, undefined]]);
+    const d = await fetchData(hass, { s: { statistics: { a: 'sensor.a', b: 'sensor.b' } } }, okno(T0, T0 + 2 * H));
+    assert.deepEqual(d.s.map((r) => [(+r.t - T0) / H, r['a'], r['b']]), [[0, 1, 5], [1, 2, undefined]]);
   });
 });
 
@@ -411,23 +421,22 @@ describe('statistics', () => {
       hass,
       { k: { statistics: ['sensor.cost', 'sensor.comp'], period: 'day', stat: 'change', names: { 'sensor.cost': 'bought', 'sensor.comp': 'sold' } } },
       okno(T0 - 2 * 24 * H, T0 + H),
-      PL,
     );
     assert.deepEqual(d.k.map((r) => [r.series, r.v]), [['bought', 10], ['bought', 12], ['sold', 0.5]]);
-    assert.equal(hass.calls[0].period, 'day');
-    assert.deepEqual(hass.calls[0].types, ['change']);
+    assert.equal(call(hass, 0)['period'], 'day');
+    assert.deepEqual(call(hass, 0)['types'], ['change']);
   });
 
   it('shifts statistics by offset', async () => {
     const hass = fakeHass({ statistics: { 'sensor.x': [{ start: T0 - 24 * H, mean: 5 }] } });
-    const d = await fetchData(hass, { s: { statistics: 'sensor.x', offset: '-1d' } }, okno(T0 - H, T0 + H), PL);
-    assert.equal(d.s[0].t.getTime(), T0);
+    const d = await fetchData(hass, { s: { statistics: 'sensor.x', offset: '-1d' } }, okno(T0 - H, T0 + H));
+    assert.equal(d.s[0]?.t.getTime(), T0);
   });
 
   it('fetches statistics in parallel with each other and with history', async () => {
     let inFlight = 0;
     let most = 0;
-    const hass = {
+    const hass: Hass = {
       states: {},
       async callWS() {
         inFlight += 1;
@@ -437,7 +446,7 @@ describe('statistics', () => {
         return {};
       },
     };
-    const d = await fetchData(hass, { a: { statistics: 'sensor.a' }, b: { statistics: 'sensor.b', period: 'day' }, h: { history: 'sensor.h' } }, okno(T0, T0 + H), PL);
+    const d = await fetchData(hass, { a: { statistics: 'sensor.a' }, b: { statistics: 'sensor.b', period: 'day' }, h: { history: 'sensor.h' } }, okno(T0, T0 + H));
     assert.equal(most, 3);
     assert.deepEqual(d, { a: [], b: [], h: [] });
   });
@@ -445,7 +454,7 @@ describe('statistics', () => {
 
 describe('rows', () => {
   it('passes literal rows through', async () => {
-    const d = await fetchData(fakeHass(), { r: { rows: [{ low: 40, high: 55 }] } }, okno(T0, T0 + H), PL);
+    const d = await fetchData(fakeHass(), { r: { rows: [{ low: 40, high: 55 }] } }, okno(T0, T0 + H));
     assert.deepEqual(d.r, [{ low: 40, high: 55 }]);
   });
 });

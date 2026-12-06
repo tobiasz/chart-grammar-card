@@ -1,66 +1,85 @@
-// The card element's lifecycle (src/card.js) in a minimal DOM (fixtures/dom.js), with mountChart replaced by a
-// recorder (fixtures/tc-recorder.js) and a fake Home Assistant whose websocket answers can be held back, so the
+// The card element's lifecycle (src/ui/card.ts) in a minimal DOM (fixtures/dom.ts), with mountChart replaced by a
+// recorder (fixtures/tc-recorder.ts) and a fake Home Assistant whose websocket answers can be held back, so the
 // races between setConfig, hass updates, the timer and fetches are played in a fixed order.
 
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
-import { runFrames, stats } from './fixtures/dom.js';
-import { createFakeHass } from './fixtures/fake-hass.js';
-import { hosts } from './fixtures/tc-recorder.js';
+import type { Hass, HassEntity } from '../../src/adapters/home-assistant.ts';
+import type { CardConfig } from '../../src/domain/config.ts';
+import type { ChartGrammarCard } from '../../src/ui/card.ts';
+import { type Element, runFrames, type ShadowRoot, stats } from '../fixtures/dom.ts';
+import { createFakeHass } from '../fixtures/fake-hass.js';
+import { hosts } from '../fixtures/tc-recorder.ts';
 
-// src/card.js gets the recorder for '@tanstack/charts'; everything else (spec.js too) the real package.
-const RECORDER = new URL('./fixtures/tc-recorder.js', import.meta.url).href;
+// src/ui/card.ts gets the recorder for '@tanstack/charts'; everything else (the chart builder too) the real package.
+const RECORDER = new URL('../fixtures/tc-recorder.ts', import.meta.url).href;
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (specifier === '@tanstack/charts' && context.parentURL?.endsWith('/src/card.js')) {
+    if (specifier === '@tanstack/charts' && context.parentURL?.endsWith('/src/ui/card.ts')) {
       return { url: RECORDER, shortCircuit: true };
     }
     return nextResolve(specifier, context);
   },
 });
-const { CARD_TAG, CSS_PREFIX } = await import('../src/names.ts');
-await import('../src/card.js');
-const Card = customElements.get(CARD_TAG);
+const { CARD_TAG, CSS_PREFIX } = await import('../../src/names.ts');
+await import('../../src/index.ts');
+const Card = customElements.get(CARD_TAG) as typeof ChartGrammarCard;
 
 // Interval timers the test fires by hand (the card's refresh timer).
-const intervals = new Map();
+const intervals = new Map<unknown, { fn: () => void; ms: number }>();
 let nextTimer = 1;
-globalThis.setInterval = (fn, ms) => {
-  intervals.set(nextTimer, { fn, ms });
-  return nextTimer++;
+Object.assign(globalThis, {
+  setInterval: (fn: () => void, ms: number) => {
+    intervals.set(nextTimer, { fn, ms });
+    return nextTimer++;
+  },
+  clearInterval: (id: unknown) => intervals.delete(id),
+});
+const timerOf = (card: ChartGrammarCard): { fn: () => void; ms: number } | undefined => intervals.get(card._timer);
+const tick = (card: ChartGrammarCard): void => {
+  const timer = timerOf(card);
+  assert.ok(timer, 'the card has a timer');
+  timer.fn();
 };
-globalThis.clearInterval = (id) => intervals.delete(id);
-const timerOf = (card) => intervals.get(card._timer);
 
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
-async function until(condition) {
+const flush = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 0); });
+async function until(condition: () => boolean): Promise<void> {
   for (let i = 0; i < 100 && !condition(); i++) await flush();
   assert.ok(condition(), `not reached: ${condition}`);
 }
 // Resolves when the card has served its latest data request.
-const settled = (card) => card._loading ?? Promise.resolve();
+const settled = (card: ChartGrammarCard): Promise<void> => card._loading ?? Promise.resolve();
+
+type Message = Readonly<Record<string, unknown>>;
+interface TestHass extends Hass {
+  states: Record<string, HassEntity>;
+  connected: boolean;
+  requests: Message[];
+  waiting: { release(): void; fail(e: unknown): void }[];
+}
 
 /**
  * Fake hass that counts websocket requests; `gated`: each answer waits for `hass.waiting[i].release()`.
  * Updates in a test copy it ({...hass, connected: false}), as Home Assistant replaces the object.
  */
-function makeHass({ gated = false, states } = {}) {
+function makeHass({ gated = false, states }: { gated?: boolean; states?: Record<string, HassEntity> } = {}): TestHass {
   const fake = createFakeHass();
-  const hass = { ...fake, connected: true, requests: [], waiting: [] };
+  const hass: TestHass = { ...fake, connected: true, requests: [], waiting: [] };
   if (states) hass.states = states;
   hass.callWS = (msg) => {
     hass.requests.push(msg);
     if (!gated) return fake.callWS(msg);
     return new Promise((resolve, reject) => {
-      hass.waiting.push({ release: () => fake.callWS(msg).then(resolve, reject), fail: reject });
+      hass.waiting.push({ release: () => { fake.callWS(msg).then(resolve, reject); }, fail: reject });
     });
   };
   return hass;
 }
+const waiting = (hass: TestHass, i: number): { release(): void } => hass.waiting[i] ?? assert.fail(`no request ${i} waiting`);
 
-const cards = [];
-function card(config, { hass, attach = true } = {}) {
+const cards: ChartGrammarCard[] = [];
+function card(config: CardConfig, { hass, attach = true }: { hass?: Hass; attach?: boolean } = {}): ChartGrammarCard {
   const c = new Card();
   cards.push(c);
   c.setConfig(config);
@@ -68,12 +87,17 @@ function card(config, { hass, attach = true } = {}) {
   if (attach) c.connectedCallback();
   return c;
 }
-const $ = (c, selector) => c.shadowRoot.querySelector(selector);
-const header = (c) => $(c, '.states').children.map((item) => item.children.map((node) => node.textContent));
+// The card runs on the shim, so its shadow root is the shim's.
+const $ = (c: ChartGrammarCard, selector: string): Element => {
+  const node = (c.shadowRoot as unknown as ShadowRoot | null)?.querySelector(selector);
+  assert.ok(node, `no ${selector}`);
+  return node;
+};
+const header = (c: ChartGrammarCard): string[][] => $(c, '.states').children.map((item) => item.children.map((node) => node.textContent));
 
-const A = { data: { a: { history: 'sensor.living_room_temperature' } }, marks: [{ lineY: { data: 'a', x: 't', y: 'v' } }] };
-const B = { data: { b: { history: 'sensor.bedroom_temperature' } }, marks: [{ lineY: { data: 'b', x: 't', y: 'v' } }] };
-const STATES = {
+const A: CardConfig = { data: { a: { history: 'sensor.living_room_temperature' } }, marks: [{ lineY: { data: 'a', x: 't', y: 'v' } }] };
+const B: CardConfig = { data: { b: { history: 'sensor.bedroom_temperature' } }, marks: [{ lineY: { data: 'b', x: 't', y: 'v' } }] };
+const STATES: Record<string, HassEntity> = {
   'sensor.t': { state: '21.56', attributes: { unit_of_measurement: '°C', friendly_name: 'Living room' } },
   'climate.x': { state: 'heat', attributes: { current_temperature: 21.44, friendly_name: 'Heat pump' } },
 };
@@ -98,23 +122,23 @@ describe('card: data requests', () => {
     c.setConfig(B); // the editor: dataset renamed while A is loading
     await flush();
     assert.equal(hass.waiting.length, 1, 'one fetch at a time');
-    hass.waiting[0].release();
+    waiting(hass, 0).release();
     await until(() => hass.waiting.length === 2);
     assert.equal(hosts.length, 0, 'the rows of A were not drawn with config B');
     assert.doesNotMatch($(c, '.chart').textContent, /no dataset/);
-    hass.waiting[1].release();
+    waiting(hass, 1).release();
     await settled(c);
-    assert.deepEqual(Object.keys(c._data), ['b']);
+    assert.deepEqual(Object.keys(c._data ?? {}), ['b']);
     assert.equal(hosts.length, 1);
     assert.equal($(c, '.chart').className, 'chart');
-    assert.deepEqual(hass.requests.map((m) => m.entity_ids), [['sensor.living_room_temperature'], ['sensor.bedroom_temperature']]);
+    assert.deepEqual(hass.requests.map((m) => m['entity_ids']), [['sensor.living_room_temperature'], ['sensor.bedroom_temperature']]);
   });
 
   it('a theme change right before setConfig does not draw the old rows with the new config', async () => {
     const hass = makeHass({ gated: true });
     const c = card(A, { hass });
     await until(() => hass.waiting.length === 1);
-    hass.waiting[0].release();
+    waiting(hass, 0).release();
     await settled(c);
     assert.equal(hosts.length, 1);
     c.hass = { ...hass, themes: { theme: 'noc', darkMode: true } };
@@ -123,7 +147,7 @@ describe('card: data requests', () => {
     assert.equal(hosts.length, 1, 'nothing mounted from the rows of A');
     assert.equal($(c, '.chart').className, 'chart', 'no "no dataset" error');
     await until(() => hass.waiting.length === 2);
-    hass.waiting[1].release();
+    waiting(hass, 1).release();
     await settled(c);
     assert.equal(hosts.length, 2);
     assert.equal($(c, '.chart').className, 'chart');
@@ -133,14 +157,15 @@ describe('card: data requests', () => {
     const c = card(A, { hass: makeHass() });
     await settled(c);
     c.style.setProperty(`${CSS_PREFIX}-palette`, '#123456, #abcdef');
+    assert.ok(c._hass);
     c.hass = { ...c._hass, themes: { theme: 'noc', darkMode: true } };
     runFrames();
     assert.equal(hosts.length, 1);
-    assert.equal(hosts[0].updates, 1);
+    assert.equal(hosts[0]?.updates, 1);
   });
 
   it('refresh: default 5 min, at least 10 s, false = no timer', () => {
-    const interval = (refresh) => timerOf(card({ ...A, refresh }, { hass: makeHass() }))?.ms ?? null;
+    const interval = (refresh: CardConfig['refresh']): number | null => timerOf(card({ ...A, refresh }, { hass: makeHass() }))?.ms ?? null;
     assert.equal(interval(undefined), 3e5);
     assert.equal(interval('30s'), 3e4);
     assert.equal(interval('0s'), 1e4);
@@ -152,25 +177,25 @@ describe('card: data requests', () => {
     const hass = makeHass({ gated: true });
     const c = card(A, { hass });
     await until(() => hass.waiting.length === 1);
-    timerOf(c).fn();
+    tick(c);
     await flush();
     assert.equal(hass.requests.length, 1, 'a tick does not interrupt the running fetch');
-    hass.waiting[0].release();
+    waiting(hass, 0).release();
     await settled(c);
     c.hass = { ...hass, connected: false };
-    timerOf(c).fn();
+    tick(c);
     await flush();
     assert.equal(hass.requests.length, 1, 'no fetch while offline');
     c.hass = { ...hass, connected: true };
     await until(() => hass.requests.length === 2);
-    hass.waiting[1].release();
+    waiting(hass, 1).release();
     await settled(c);
-    timerOf(c).fn();
+    tick(c);
     await until(() => hass.requests.length === 3);
-    hass.waiting[2].release();
+    waiting(hass, 2).release();
     await settled(c);
     assert.equal(hosts.length, 1);
-    assert.equal(hosts[0].updates, 2);
+    assert.equal(hosts[0]?.updates, 2);
   });
 });
 
@@ -217,7 +242,7 @@ describe('card: chart host', () => {
     assert.equal(hosts.length, 2, 'the kept chart at once');
     await settled(c);
     assert.equal(hass.requests.length, 2);
-    assert.equal(hosts[1].updates, 1, 'then updated with fresh rows');
+    assert.equal(hosts[1]?.updates, 1, 'then updated with fresh rows');
   });
 
   it('a failed refresh keeps the chart and shows a badge; the next success clears it', async () => {
@@ -228,18 +253,18 @@ describe('card: chart host', () => {
     hass.callWS = () => Promise.reject({ code: 'home_assistant_error', message: 'Recorder not ready' });
     await c._refresh();
     assert.equal(hosts.length, 1);
-    assert.equal(hosts[0].destroyed, false);
+    assert.equal(hosts[0]?.destroyed, false);
     assert.equal($(c, '.chart').className, 'chart');
     assert.equal($(c, '.badge').hidden, false);
     assert.match($(c, '.badge').textContent, /Recorder not ready/);
     hass.callWS = answer;
     await c._refresh();
     assert.equal($(c, '.badge').hidden, true);
-    assert.equal(hosts[0].updates, 1);
+    assert.equal(hosts[0]?.updates, 1);
   });
 
   it('without a chart, shows websocket errors as text (not [object Object])', async () => {
-    const cases = [
+    const cases: [unknown, string][] = [
       [{ code: 3, message: 'Connection lost' }, 'Connection lost'],
       [3, '3'],
       [{ code: 'unknown_error' }, 'unknown_error'],
@@ -291,16 +316,17 @@ describe('card: header', () => {
     assert.equal(hosts.length, 1);
     const items = $(c, '.states').children;
     assert.deepEqual(items.map((item) => item.className), ['state failed', 'state failed', 'state', 'state failed']);
-    assert.match(header(c)[0][2], /^Living room: transform "v\.toFixed\(": /);
-    assert.match(header(c)[1][2], /^Living room: transform: /);
+    assert.match(header(c)[0]?.[2] ?? '', /^Living room: transform "v\.toFixed\(": /);
+    assert.match(header(c)[1]?.[2] ?? '', /^Living room: transform: /);
     assert.deepEqual(header(c)[2], ['43.1', '°C', 'double']);
-    assert.match(header(c)[3][2], /^no entity: header item needs `entity:`/);
+    assert.match(header(c)[3]?.[2] ?? '', /^no entity: header item needs `entity:`/);
   });
 
   it('unchanged header states do not touch the DOM; a change updates the item in place', () => {
     const hass = makeHass({ states: STATES });
     const c = card({ ...A, header: [{ entity: 'sensor.t', transform: 'v * 2' }, { entity: 'climate.x' }] }, { hass });
-    const value = $(c, '.states').children[0].children[0];
+    const value = $(c, '.states').children[0]?.children[0];
+    assert.ok(value);
     value.textContent = 'sentinel';
     const created = stats.created;
     for (let i = 0; i < 1000; i++) {

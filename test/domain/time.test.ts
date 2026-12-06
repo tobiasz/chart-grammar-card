@@ -1,17 +1,32 @@
-// Chart windows across DST changes. npm test runs this in Europe/Warsaw, America/New_York and Asia/Kolkata;
-// expectations are local wall-clock times, so they hold in every zone and fail on millisecond arithmetic in the
-// zones with DST.
+// Durations and chart windows across DST changes. npm test runs this in Europe/Warsaw, America/New_York and
+// Asia/Kolkata; expectations are local wall-clock times, so they hold in every zone and fail on millisecond
+// arithmetic in the zones with DST.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { addDuration, chartWindow } from '../src/time.js';
+import { addDuration, chartWindow, parseDuration, parseOffset } from '../../src/domain/time.ts';
 
 const MIN = 6e4;
 const H = 36e5;
 const D = 864e5;
 // 2026 DST changes: US (8.03, 1.11) and EU (29.03, 25.10). Each zone with DST has a 23 h and a 25 h day here.
-const DST_DATES = [[2026, 2, 8], [2026, 2, 29], [2026, 9, 25], [2026, 10, 1]];
+const DST_DATES = [[2026, 2, 8], [2026, 2, 29], [2026, 9, 25], [2026, 10, 1]] as const;
 const HAS_DST = new Date(2026, 0, 1).getTimezoneOffset() !== new Date(2026, 6, 1).getTimezoneOffset();
-const local = (y, m, d, h = 0, min = 0) => new Date(y, m, d, h, min).getTime();
+const local = (y: number, m: number, d: number, h = 0, min = 0): number => new Date(y, m, d, h, min).getTime();
+
+describe('duration parsing', () => {
+  it('parses durations', () => {
+    assert.equal(parseDuration('15min', 0), 15 * MIN);
+    assert.equal(parseDuration('24h', 0), 24 * H);
+    assert.equal(parseDuration('7d', 0), 7 * 24 * H);
+    assert.equal(parseDuration('nonsense', 42), 42);
+  });
+  it('parses signed offsets', () => {
+    assert.equal(parseOffset('-1d'), -24 * H);
+    assert.equal(parseOffset('+2h'), 2 * H);
+    assert.equal(parseOffset('30min'), 30 * MIN);
+    assert.equal(parseOffset(undefined), 0);
+  });
+});
 
 describe('addDuration', () => {
   it('moves whole days by the calendar and shorter durations by milliseconds', () => {
@@ -29,10 +44,10 @@ describe('addDuration', () => {
 
 describe('chartWindow across DST', () => {
   it('{length: 24h, start: day} and {length: 24h, end: day} cover the local day (23, 24 or 25 h)', () => {
-    const lengths = [];
+    const lengths: number[] = [];
     for (const [y, m, d] of DST_DATES) {
       const now = local(y, m, d, 15);
-      for (const span of [{ length: '24h', start: 'day' }, { length: '24h', end: 'day' }, { length: '1d', start: 'day' }]) {
+      for (const span of [{ length: '24h', start: 'day' }, { length: '24h', end: 'day' }, { length: '1d', start: 'day' }] as const) {
         const w = chartWindow({ span }, now);
         assert.equal(w.start, local(y, m, d), JSON.stringify(span));
         assert.equal(w.end, local(y, m, d + 1), JSON.stringify(span));

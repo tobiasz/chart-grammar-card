@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { createFormatter } from '../src/format.js';
+import { createFormatter } from '../../src/adapters/format.ts';
 
-const at = (h, m = 0) => new Date(2026, 11, 6, h, m);
+const at = (h: number, m = 0): Date => new Date(2026, 11, 6, h, m);
 
 describe('formatter', () => {
   it('writes 12-hour times without a leading zero, like Home Assistant', () => {
