@@ -295,6 +295,45 @@ export interface ThemeConfig {
   palette?: readonly string[];
 }
 
+// --- Accessibility -----------------------------------------------------------------------------------------------
+
+export interface AccessibilityConfig {
+  /**
+   * The chart's accessible description: `auto` (default) says the window, the series with their units and values in
+   * the user's language; a text is used as it is; false gives none.
+   */
+  description?: string | false;
+  /** A button in the card's corner switches between the chart and a table of its values (default true). */
+  table?: boolean;
+}
+
+/** What the chart's accessible description is: the card's own words, a text from the config, or none. */
+export type DescriptionOption = { kind: 'auto' } | { kind: 'text'; text: string } | { kind: 'none' };
+
+/** `accessibility.description`: auto by default (also for `auto` and an empty text). */
+export function descriptionOption(config: Pick<CardConfig, 'accessibility'>): DescriptionOption {
+  const d = config.accessibility?.description;
+  if (d === false) return { kind: 'none' };
+  if (typeof d === 'string' && d.trim() !== '' && d !== 'auto') return { kind: 'text', text: d };
+  return { kind: 'auto' };
+}
+
+/** `accessibility.table`: the table view, on by default. */
+export function tableOption(config: Pick<CardConfig, 'accessibility'>): boolean {
+  return config.accessibility?.table !== false;
+}
+
+// `accessibility:` as written: a mapping of a description (auto, a text or false) and a table switch.
+function checkAccessibility(a: unknown): void {
+  if (a === undefined || a === null) return;
+  if (!isRecord(a)) throw new Error('accessibility: expected a mapping (description, table)');
+  const { description, table } = a as AccessibilityConfig;
+  if (description !== undefined && description !== false && typeof description !== 'string') {
+    throw new Error('accessibility.description: auto, a text or false');
+  }
+  if (table !== undefined && typeof table !== 'boolean') throw new Error('accessibility.table: true or false');
+}
+
 // --- The card ----------------------------------------------------------------------------------------------------
 
 export interface CardConfig {
@@ -327,6 +366,8 @@ export interface CardConfig {
   focus?: FocusPreset;
   /** The JS escape hatch: a function body returning a TanStack spec or definition. */
   definition?: string;
+  /** The accessible description and the table view. */
+  accessibility?: AccessibilityConfig;
 }
 
 /**
@@ -340,6 +381,7 @@ export function parseCardConfig(raw: unknown): CardConfig {
   if (!config.data && !config.definition) throw new Error('Missing `data:` (datasets)');
   if (!config.marks && !config.definition) throw new Error('Missing `marks:` (chart layers)');
   checkDatasets(config.data);
+  checkAccessibility(config.accessibility);
   return config;
 }
 

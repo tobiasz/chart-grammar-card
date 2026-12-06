@@ -4,8 +4,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  addCalendar, addDuration, addMonths, calendarDuration, calendarOffset, chartWindow, parseDuration, parseTime,
+  addCalendar, addDuration, addMonths, calendarDuration, calendarOffset, chartWindow, parseDuration, parseTime, windowWords,
 } from '../../src/domain/time.ts';
+import type { SpanConfig } from '../../src/domain/config.ts';
 
 const MIN = 6e4;
 const H = 36e5;
@@ -214,5 +215,59 @@ describe('parseTime', () => {
       for (const t of repeated) assert.equal(parseTime(naive(t)), t - H);
     }
     if (HAS_DST) assert.ok(lengths.includes(23) && lengths.includes(25), `no DST day exercised: ${lengths}`);
+  });
+});
+
+describe('windowWords', () => {
+  const NOW = local(2026, 11, 6, 14, 45);
+  const words = (span: SpanConfig, now = NOW): ReturnType<typeof windowWords> => windowWords({ span }, chartWindow({ span }, now));
+
+  it('names a window ending now (or at the end of a period) by its length in the largest whole unit', () => {
+    assert.deepEqual(words('24h'), { kind: 'last', amount: 24, unit: 'hour' });
+    assert.deepEqual(words('1d'), { kind: 'last', amount: 24, unit: 'hour' }, 'a day is 24 hours, not "1 day"');
+    assert.deepEqual(words('48h'), { kind: 'last', amount: 2, unit: 'day' });
+    assert.deepEqual(words('7d'), { kind: 'last', amount: 7, unit: 'day' });
+    assert.deepEqual(words('1w'), { kind: 'last', amount: 7, unit: 'day' });
+    assert.deepEqual(words('1h'), { kind: 'last', amount: 60, unit: 'minute' });
+    assert.deepEqual(words('90min'), { kind: 'last', amount: 90, unit: 'minute' });
+    assert.deepEqual(words('30s'), { kind: 'last', amount: 30, unit: 'second' });
+    assert.deepEqual(words('12mo'), { kind: 'last', amount: 12, unit: 'month' });
+    assert.deepEqual(words('1y'), { kind: 'last', amount: 12, unit: 'month' });
+    assert.deepEqual(words({ length: '14d', end: 'day' }), { kind: 'last', amount: 14, unit: 'day' });
+    assert.deepEqual(words({ length: '6mo', end: 'month' }), { kind: 'last', amount: 6, unit: 'month' });
+    assert.deepEqual(windowWords({}, chartWindow({}, NOW)), { kind: 'last', amount: 24, unit: 'hour' }, 'the default span');
+    assert.deepEqual(windowWords({ graph_span: '3d' }, chartWindow({ graph_span: '3d' }, NOW)), { kind: 'last', amount: 3, unit: 'day' });
+  });
+
+  it('names days, weeks, months and years from their start, and the one before', () => {
+    assert.deepEqual(words({ length: '24h', start: 'day' }), { kind: 'today' });
+    assert.deepEqual(words({ length: '1d', start: 'day' }), { kind: 'today' });
+    assert.deepEqual(words({ length: '48h', start: 'day' }), { kind: 'today-tomorrow' });
+    assert.deepEqual(words({ length: '24h', start: 'day', offset: '-1d' }), { kind: 'yesterday' });
+    assert.deepEqual(words({ length: '2d', start: 'day', offset: '-24h' }), { kind: 'yesterday-today' });
+    assert.deepEqual(words({ length: '7d', start: 'week' }), { kind: 'this-week' });
+    assert.deepEqual(words({ length: '1w', start: 'week', offset: '-7d' }), { kind: 'last-week' });
+    assert.deepEqual(words({ length: '1mo', start: 'month' }), { kind: 'this-month' });
+    assert.deepEqual(words({ length: '1mo', start: 'month', offset: '-1mo' }), { kind: 'last-month' });
+    assert.deepEqual(words({ length: '1y', start: 'year' }), { kind: 'this-year' });
+    assert.deepEqual(words({ length: '12mo', start: 'year', offset: '-1y' }), { kind: 'last-year' });
+  });
+
+  it('gives any other window by its start and end, days when both are midnights', () => {
+    const shifted = chartWindow({ span: { length: '48h', offset: '+24h' } }, NOW);
+    assert.deepEqual(words({ length: '48h', offset: '+24h' }), { kind: 'range', start: shifted.start, end: shifted.end, days: false });
+    assert.deepEqual(words({ length: '31d', start: 'month' }), { kind: 'range', start: local(2026, 11, 1), end: local(2027, 0, 1), days: true });
+    assert.equal(words({ length: '3d', start: 'day' }).kind, 'range');
+    assert.equal(words({ length: '24h', offset: '-1d' }).kind, 'range');
+  });
+
+  it('counts the configured length, not the hours of a daylight-saving day', () => {
+    // On these days a window of 24h (calendar day) is 23 or 25 hours long in the zones with DST.
+    for (const [y, m, d] of DST_DATES) {
+      const now = local(y, m, d, 12);
+      assert.deepEqual(words('24h', now), { kind: 'last', amount: 24, unit: 'hour' });
+      assert.deepEqual(words({ length: '24h', start: 'day' }, now), { kind: 'today' });
+      assert.deepEqual(words({ length: '24h', start: 'day', offset: '-1d' }, local(y, m, d + 1, 12)), { kind: 'yesterday' });
+    }
   });
 });

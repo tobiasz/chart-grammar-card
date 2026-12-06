@@ -241,3 +241,79 @@ export function chartWindow(config: Pick<CardConfig, 'span' | 'graph_span'>, now
   const shift = calendarOffset(o.offset);
   return { start: addCalendar(start, shift), end: addCalendar(end, shift), now };
 }
+
+// --- The window in words ------------------------------------------------------------------------------------------
+
+/** Units of "the last N …" (adapters/texts.ts writes them in the user's language). */
+export type DurationUnit = 'second' | 'minute' | 'hour' | 'day' | 'month';
+
+/** Windows that have a name of their own. */
+export const NAMED_WINDOWS = [
+  'today', 'yesterday', 'today-tomorrow', 'yesterday-today', 'this-week', 'last-week', 'this-month', 'last-month',
+  'this-year', 'last-year',
+] as const;
+export type NamedWindow = (typeof NAMED_WINDOWS)[number];
+
+/**
+ * A chart window as words describe it: "the last 24 hours" (a window ending now or at the end of a period), a named
+ * window ("today", "last month") or, for any other, its start and end (`days`: both at local midnight).
+ */
+export type WindowWords =
+  | { kind: 'last'; amount: number; unit: DurationUnit }
+  | { kind: NamedWindow }
+  | { kind: 'range'; start: number; end: number; days: boolean };
+
+// Named windows by the period they start at: [length, offset, name] (offsets of the whole window, as configured).
+const NAMED: Readonly<Record<string, readonly (readonly [length: CalendarDuration, offset: CalendarDuration, name: NamedWindow])[]>> = {
+  day: [
+    [{ months: 0, ms: DAY }, NO_DURATION, 'today'],
+    [{ months: 0, ms: 2 * DAY }, NO_DURATION, 'today-tomorrow'],
+    [{ months: 0, ms: DAY }, { months: 0, ms: -DAY }, 'yesterday'],
+    [{ months: 0, ms: 2 * DAY }, { months: 0, ms: -DAY }, 'yesterday-today'],
+  ],
+  week: [
+    [{ months: 0, ms: WEEK }, NO_DURATION, 'this-week'],
+    [{ months: 0, ms: WEEK }, { months: 0, ms: -WEEK }, 'last-week'],
+  ],
+  month: [
+    [{ months: 1, ms: 0 }, NO_DURATION, 'this-month'],
+    [{ months: 1, ms: 0 }, { months: -1, ms: 0 }, 'last-month'],
+  ],
+  year: [
+    [{ months: 12, ms: 0 }, NO_DURATION, 'this-year'],
+    [{ months: 12, ms: 0 }, { months: -12, ms: 0 }, 'last-year'],
+  ],
+};
+
+const sameDuration = (a: CalendarDuration, b: CalendarDuration): boolean => a.months === b.months && a.ms === b.ms;
+
+// A length as "N units": months, else the largest of days, hours, minutes, seconds that counts it whole and at least
+// twice (24h is 24 hours, not 1 day; 1h is 60 minutes); null for a length without whole seconds.
+function lastAmount(length: CalendarDuration): { amount: number; unit: DurationUnit } | null {
+  if (length.months > 0) return { amount: length.months, unit: 'month' };
+  const units: readonly (readonly [DurationUnit, number])[] = [['day', DAY], ['hour', HOUR], ['minute', MINUTE], ['second', SECOND]];
+  for (const [unit, size] of units) {
+    if (length.ms % size === 0 && length.ms >= 2 * size) return { amount: length.ms / size, unit };
+  }
+  return length.ms === SECOND ? { amount: 1, unit: 'second' } : null;
+}
+
+/**
+ * The chart window of `config` in words. From the configured span, not the window's milliseconds: `span: 24h` is
+ * "24 hours" on a daylight-saving day too, `12mo` is "12 months" whatever their days.
+ */
+export function windowWords(config: Pick<CardConfig, 'span' | 'graph_span'>, range: ChartWindow): WindowWords {
+  const span = config.span ?? config.graph_span;
+  const o = span && typeof span === 'object' ? span : { length: span, start: undefined, offset: undefined };
+  const length = calendarDuration(o.length ?? config.graph_span, null) ?? { months: 0, ms: DAY };
+  const offset = calendarOffset(o.offset);
+  if (o.start) {
+    const named = (NAMED[o.start] ?? []).find(([l, off]) => sameDuration(l, length) && sameDuration(off, offset));
+    if (named) return { kind: named[2] };
+  } else if (isNoDuration(offset)) {
+    const last = lastAmount(length);
+    if (last) return { kind: 'last', ...last };
+  }
+  const midnight = (t: number): boolean => startOfPeriod('day', t) === t;
+  return { kind: 'range', start: range.start, end: range.end, days: midnight(range.start) && midnight(range.end) };
+}

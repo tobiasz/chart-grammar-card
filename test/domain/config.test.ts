@@ -3,8 +3,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  type CardConfig, datasetOrder, forecastKeys, isFetchedDataset, listEntities, parseCardConfig, rowStep, sourceOf,
-  stateEntities,
+  type CardConfig, datasetOrder, descriptionOption, forecastKeys, isFetchedDataset, listEntities, parseCardConfig, rowStep,
+  sourceOf, stateEntities, tableOption,
 } from '../../src/domain/config.ts';
 
 const H = 36e5;
@@ -117,5 +117,29 @@ describe('dataset readers', () => {
     const fetched = Object.keys(d ?? {}).filter((k) => isFetchedDataset(d, k));
     assert.deepEqual(fetched, ['h', 'l', 'f', 's', 'fromH']);
     assert.equal(isFetchedDataset(d, null), false);
+  });
+});
+
+describe('accessibility options', () => {
+  const config = (accessibility: unknown): CardConfig => parseCardConfig({ data: { a: { history: 'sensor.a' } }, marks: [], accessibility });
+
+  it('describes automatically and shows the table by default', () => {
+    for (const a of [undefined, null, {}, { description: 'auto' }, { description: '  ' }]) {
+      assert.deepEqual(descriptionOption(config(a)), { kind: 'auto' }, JSON.stringify(a));
+      assert.equal(tableOption(config(a)), true);
+    }
+  });
+
+  it('takes a fixed description, none, and no table', () => {
+    assert.deepEqual(descriptionOption(config({ description: 'Heat pump flow and return' })), { kind: 'text', text: 'Heat pump flow and return' });
+    assert.deepEqual(descriptionOption(config({ description: false })), { kind: 'none' });
+    assert.equal(tableOption(config({ table: false })), false);
+  });
+
+  it('rejects options of the wrong type', () => {
+    assert.throws(() => config('auto'), /^Error: accessibility: expected a mapping \(description, table\)$/);
+    assert.throws(() => config({ description: 3 }), /^Error: accessibility.description: auto, a text or false$/);
+    assert.throws(() => config({ description: true }), /accessibility.description/);
+    assert.throws(() => config({ table: 'yes' }), /^Error: accessibility.table: true or false$/);
   });
 });
