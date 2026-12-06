@@ -5,7 +5,8 @@ import { type FocusPreset, markEntry } from '../../domain/config.ts';
 import type { Datasets } from '../../domain/rows.ts';
 import { colorOptions, legendStrokes } from './color.ts';
 import type { AnyMark, CardContext, CardTheme } from './context.ts';
-import { buildLayers } from './marks.ts';
+import type { HighlightPlan } from './highlight.ts';
+import { buildLayers, type LayerOptions } from './marks.ts';
 import { buildScales, type PositionScales } from './scales.ts';
 import { SERIES_MARKS } from './series.ts';
 import { type CardTooltip, cardTooltip, type TooltipMarks } from './tooltip.ts';
@@ -31,15 +32,21 @@ export interface BuiltSpec {
   marks: TooltipMarks;
   /** The focus mode the spec uses (none in facet cells). */
   focus: FocusPreset | undefined;
+  /** How its marks highlight their series on focus, or null. */
+  highlight: HighlightPlan | null;
 }
 
 /**
  * The spec over `data`. A facet cell (`faceted`) has no tooltip or focus of its own: the facet chart around the
- * cells has them.
+ * cells has them. `options` decide how the marks highlight (see LayerOptions).
  */
-export function buildSpec(ctx: CardContext, data: Datasets, faceted: boolean): BuiltSpec {
+export function buildSpec(ctx: CardContext, data: Datasets, faceted: boolean, options: Omit<LayerOptions, 'focus'> = {}): BuiltSpec {
   const c = ctx.config;
-  const layers = buildLayers(ctx, data);
+  // Lines and areas share one tooltip at the hovered time, unless `focus: nearest`.
+  const grouped = !faceted && c.focus !== 'nearest' && (c.marks || []).some((e) => SERIES_MARKS.includes(markEntry(e)?.[0] ?? ''));
+  const focus = faceted ? undefined : c.focus ?? (grouped ? 'group-x' : undefined);
+  // Without the tooltip the spec sets no focus: TanStack's default (nearest).
+  const layers = buildLayers(ctx, data, { ...options, focus: c.tooltip !== false ? focus : undefined });
   const spec: CardSpec = {
     marks: layers.marks,
     gradients: layers.gradients,
@@ -50,14 +57,11 @@ export function buildSpec(ctx: CardContext, data: Datasets, faceted: boolean): B
     ...(c.margin !== undefined ? { margin: c.margin } : {}),
   };
   if (c.color) spec.color = colorOptions(ctx, c.color, c.color.legend ? legendStrokes(layers.descriptions) : undefined);
-  // Lines and areas share one tooltip at the hovered time, unless `focus: nearest`.
-  const grouped = !faceted && c.focus !== 'nearest' && (c.marks || []).some((e) => SERIES_MARKS.includes(markEntry(e)?.[0] ?? ''));
-  const focus = faceted ? undefined : c.focus ?? (grouped ? 'group-x' : undefined);
   const marks: TooltipMarks = { descriptions: layers.descriptions, order: layers.order };
   if (c.tooltip !== false && !faceted) {
     if (focus) spec.focus = focus;
     if (focus === 'group-x') spec.maxFocusDistance = Number.POSITIVE_INFINITY;
     spec.tooltip = cardTooltip(ctx, marks, { fill: focus === 'group-x' });
   }
-  return { spec, marks, focus };
+  return { spec, marks, focus, highlight: layers.highlight };
 }

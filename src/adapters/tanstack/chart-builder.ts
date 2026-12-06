@@ -18,6 +18,7 @@ import { type DataSeries, dataSeries, pointSeries } from './data-series.ts';
 import { definitionChart } from './definition.ts';
 import { facetChart } from './facet.ts';
 import { DEFAULT_THEME, HELPERS } from './helpers.ts';
+import type { HighlightPlan } from './highlight.ts';
 import { isMidnight, scaleTime, type TimeTickLabel } from './local-time-scale.ts';
 import { scaleLinearLocale } from './scales.ts';
 import { buildSpec, type CardSpec } from './spec.ts';
@@ -52,6 +53,7 @@ export class ChartBuilder {
   #marks: TooltipMarks = { descriptions: dictionary(), order: [] };
   #focus: FocusPreset | undefined;
   #series: DataSeries[] | null = null;
+  #highlight: HighlightPlan | null = null;
 
   constructor({ config, data, range, hass, entities, fmt, theme = DEFAULT_THEME, customMarks = {} }: ChartBuilderInput) {
     const longWindow = range.end - range.start > LONG_WINDOW;
@@ -85,13 +87,15 @@ export class ChartBuilder {
     this.#series = null;
     if (config.definition) {
       this.#marks = { descriptions: dictionary(), order: [] };
+      this.#highlight = null;
       // Whatever the dashboard's JS returned: TanStack checks it when mounting.
       return asTanStackOptions<CardDefinition>(definitionChart(this.#ctx, config.definition));
     }
     if (config.facet) {
-      const { definition, marks } = facetChart(this.#ctx, config.facet);
+      const { definition, marks, highlight } = facetChart(this.#ctx, config.facet);
       this.#marks = marks;
       this.#focus = undefined;
+      this.#highlight = highlight;
       return definition;
     }
     return tc.defineChart(this.spec());
@@ -99,10 +103,11 @@ export class ChartBuilder {
 
   /** The spec of the configured marks over `data` (default: the card's rows), with the card's tooltip. */
   spec(data: Datasets = this.#ctx.data): CardSpec {
-    const { spec, marks, focus } = buildSpec(this.#ctx, data, false);
+    const { spec, marks, focus, highlight } = buildSpec(this.#ctx, data, false);
     this.#marks = marks;
     this.#focus = focus;
     this.#series = null;
+    this.#highlight = highlight;
     return spec;
   }
 
@@ -139,6 +144,11 @@ export class ChartBuilder {
   /** The card's tooltip over the marks of the last build; `fill` defaults to the grouped focus of that build. */
   tooltip({ fill = this.#focus === 'group-x' }: { fill?: boolean } = {}): CardTooltip {
     return cardTooltip(this.#ctx, this.#marks, { fill });
+  }
+
+  /** How the last build highlights series on focus (null: not at all), e.g. for a legend's hover emphasis. */
+  get highlight(): HighlightPlan | null {
+    return this.#highlight;
   }
 
   /** `at()` of tooltip titles at time x. */

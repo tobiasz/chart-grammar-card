@@ -1,7 +1,8 @@
 // `marks:` → TanStack marks. Each entry {markName: options} goes 1:1 to the TanStack function of that name, after
 // the card's own options are applied and removed: rows (`data`, `values`), `curve`, `gradient`, full width / height,
 // automatic series names, `decorative`. "= …" options become channel accessors. A single-series area fills to the
-// bottom of its axis (area-baseline.ts).
+// bottom of its axis (area-baseline.ts). Every layer is prepared before any is built: whether the marks highlight
+// (highlight.ts) depends on the series of all of them.
 
 import * as tc from '@tanstack/charts';
 import type { AreaXCurve, ChartCurve, ChartGradient, GroupOptions, StackOptions } from '@tanstack/charts';
@@ -13,13 +14,16 @@ import {
   curveStepBefore,
 } from 'd3-shape';
 import {
-  type CurveName, curveName, type GradientConfig, isDatalessMarkName, isMarkName, type LayoutConfig, markEntry,
-  type MarkOptionsConfig, noCurveOption, unknownMark,
+  type CurveName, curveName, type FocusPreset, type GradientConfig, highlightMode, isDatalessMarkName, isMarkName,
+  type LayoutConfig, markEntry, type MarkOptionsConfig, noCurveOption, unknownMark,
 } from '../../domain/config.ts';
 import { dictionary, ownValue } from '../../domain/objects.ts';
 import type { Datasets } from '../../domain/rows.ts';
 import { type AreaFunction, baselineArea } from './area-baseline.ts';
 import { type AnyMark, type CardContext, channel, type CustomMark } from './context.ts';
+import {
+  chartSeries, type HighlightMark, type HighlightPlan, highlightOptions, highlightPlan, paintedPoints, STATE_MARKS,
+} from './highlight.ts';
 import { datasetMeta, type DatasetMeta, emptyMeta, markDatasetKey, markRows, rowAccessor } from './mark-data.ts';
 import { distinctSeries, SERIES_MARKS, type SeriesNamer, seriesNamers } from './series.ts';
 
@@ -70,6 +74,18 @@ export interface Layers {
   descriptions: Record<string, MarkDescription>;
   /** Mark ids in config order: the order of tooltip lines. */
   order: string[];
+  /** How the marks highlight their series on focus, or null. */
+  highlight: HighlightPlan | null;
+}
+
+/** How the layers decide on highlighting. */
+export interface LayerOptions {
+  /** The spec's focus mode. */
+  focus?: FocusPreset | undefined;
+  /** The plan of the whole chart, when already decided (facet cells). */
+  highlight?: HighlightPlan | null | undefined;
+  /** The most series one plot draws (default: all of them); a facet counts per cell. */
+  plotSeries?: ((marks: readonly HighlightMark[]) => number) | undefined;
 }
 
 // The loose boundary of the YAML dispatch: options from YAML go to a TanStack function picked by name, so the
@@ -86,24 +102,49 @@ interface Entry {
 }
 
 /** The marks of the config over `data`, with what the tooltip needs to describe them. */
-export function buildLayers(ctx: CardContext, data: Datasets): Layers {
+export function buildLayers(ctx: CardContext, data: Datasets, { focus, highlight, plotSeries }: LayerOptions = {}): Layers {
   const entries = ctx.config.marks || [];
-  const layers: Layers = { marks: [], gradients: [], full: { x: false, y: false }, descriptions: dictionary(), order: [] };
+  const layers: Layers = {
+    marks: [], gradients: [], full: { x: false, y: false }, descriptions: dictionary(), order: [], highlight: null,
+  };
   const autoName = seriesNamers(ctx, entries, data);
+  const prepared: Prepared[] = [];
   entries.forEach((e, index) => {
     const [name, raw] = markEntry(e) ?? [];
-    if (!name) return;
-    layers.marks.push(buildMark(ctx, data, layers, autoName, { name, raw: raw || {}, index }));
+    if (name) prepared.push(prepareMark(ctx, data, layers, autoName, { name, raw: raw || {}, index }));
   });
+  if (highlight !== undefined) layers.highlight = highlight;
+  else {
+    const marks = prepared.flatMap((p) => p.series ?? []);
+    const series = chartSeries(marks);
+    layers.highlight = highlightPlan({
+      mode: highlightMode(ctx.config), series, plotSeries: plotSeries ? plotSeries(marks) : series.size,
+      points: paintedPoints(marks), focus,
+    });
+  }
+  layers.marks = prepared.map((p) => createMark(ctx, p, layers.highlight));
   return layers;
 }
 
-function buildMark(ctx: CardContext, data: Datasets, layers: Layers, autoName: (id: string) => SeriesNamer | null, entry: Entry): AnyMark {
+/** A layer with the card's options applied, before its TanStack mark exists. */
+interface Prepared {
+  name: string;
+  o: MarkOptionsConfig;
+  /** The options for TanStack. */
+  options: Record<string, unknown>;
+  /** Its rows; null for a mark without data (crosshair, frame). */
+  rows: readonly unknown[] | null;
+  custom: CustomMark | undefined;
+  /** What highlighting reads; null for marks that never dim. */
+  series: HighlightMark | null;
+}
+
+function prepareMark(ctx: CardContext, data: Datasets, layers: Layers, autoName: (id: string) => SeriesNamer | null, entry: Entry): Prepared {
   const { name, raw, index } = entry;
   const o: MarkOptionsConfig = { ...raw };
   const id = o.id || `m${index}`;
   o.id = id;
-  if (isDatalessMarkName(name)) return (tanstack[name] as DatalessMarkFunction)(markOptions(ctx, o));
+  if (isDatalessMarkName(name)) return { name, o, options: markOptions(ctx, o), rows: null, custom: undefined, series: null };
   const registered = ownValue(ctx.customMarks, name);
   const custom = typeof registered === 'function' ? (registered as CustomMark) : undefined;
   if (!custom && !isMarkName(name)) throw unknownMark(name);
@@ -111,22 +152,38 @@ function buildMark(ctx: CardContext, data: Datasets, layers: Layers, autoName: (
   const key = markDatasetKey(ctx, o);
   const meta = key ? datasetMeta(ctx, key) : emptyMeta();
 
+  let full = false;
   for (const axis of ['x', 'y'] as const) {
-    if (o[axis] === 'full') spanFull(o, axis, layers.full);
+    if (o[axis] === 'full') {
+      spanFull(o, axis, layers.full);
+      full = true;
+    }
   }
   const curve = o.curve === undefined ? undefined : curveOption(name, o.curve, Boolean(custom));
   const seriesName = applySeries(o, name, autoName(id));
   if (o.gradient && (name === 'areaY' || name === 'areaX')) {
     layers.gradients.push(applyGradient(o, name, o.gradient, id, ctx.theme.palette[index % ctx.theme.palette.length]));
   }
-  layers.descriptions[id] = describe(ctx, entry, o, { rows, meta, seriesName });
+  const desc = describe(ctx, entry, o, { rows, meta, seriesName });
+  layers.descriptions[id] = desc;
   if (!layers.order.includes(id)) layers.order.push(id);
-  const options = markOptions(ctx, o, curve);
+  // Bands across the plot (`full`) and custom marks never dim.
+  const series: HighlightMark | null = custom || full || !STATE_MARKS.includes(name)
+    ? null
+    : { name, rows, z: desc.z, color: rowAccessor(ctx, o.color), decorative: Boolean(o.decorative), dataset: key };
+  return { name, o, options: markOptions(ctx, o, curve), rows, custom, series };
+}
+
+function createMark(ctx: CardContext, p: Prepared, highlight: HighlightPlan | null): AnyMark {
+  const { name, o, rows, custom } = p;
+  if (rows === null) return (tanstack[name] as DatalessMarkFunction)(p.options);
+  const options = highlight && p.series ? highlightOptions(name, p.options, highlight) : p.options;
   const builtIn = tanstack[name] as YamlMarkFunction;
   let mark: AnyMark;
   if (custom) mark = custom(rows, options, { tc, helpers: ctx.helpers, hass: ctx.hass });
   else if ((name === 'areaY' || name === 'areaX') && fillsToAxis(ctx, name, o, rows)) mark = baselineArea(name, builtIn as AreaFunction, rows, options);
   else mark = builtIn(rows, options);
+  // decorative() keeps the dim state: a decorative area dims with the series it carries.
   return o.decorative ? decorative(mark) : mark;
 }
 

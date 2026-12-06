@@ -1,10 +1,10 @@
 // The dataset checks setConfig makes (parseCardConfig) and the readers over `data:`: sources, derived datasets
-// (`from:`) and their order, row steps, list entities and forecast subscriptions.
+// (`from:`) and their order, row steps, list entities and forecast subscriptions; `accessibility:` and `highlight:`.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  type CardConfig, datasetOrder, descriptionOption, forecastKeys, isFetchedDataset, listEntities, parseCardConfig, rowStep,
-  sourceOf, stateEntities, tableOption,
+  type CardConfig, datasetOrder, descriptionOption, forecastKeys, highlightMode, isFetchedDataset, listEntities,
+  parseCardConfig, rowStep, sourceOf, stateEntities, tableOption,
 } from '../../src/domain/config.ts';
 
 const H = 36e5;
@@ -141,5 +141,24 @@ describe('accessibility options', () => {
     assert.throws(() => config({ description: 3 }), /^Error: accessibility.description: auto, a text or false$/);
     assert.throws(() => config({ description: true }), /accessibility.description/);
     assert.throws(() => config({ table: 'yes' }), /^Error: accessibility.table: true or false$/);
+  });
+});
+
+describe('highlight', () => {
+  const withHighlight = (highlight: unknown): unknown => ({ data: {}, marks: [], highlight });
+
+  it('reads series and none, false as none, nothing as the default', () => {
+    const mode = (highlight: unknown) => highlightMode(parseCardConfig(withHighlight(highlight)));
+    assert.equal(mode(undefined), undefined);
+    assert.equal(mode('series'), 'series');
+    assert.equal(mode('none'), 'none');
+    assert.equal(mode(false), 'none');
+  });
+
+  it('rejects anything else', () => {
+    for (const highlight of [true, 'all', 'Series', 0, ['series'], null]) {
+      assert.throws(() => parseCardConfig(withHighlight(highlight)), /^Error: highlight: .* is not series or none$/, JSON.stringify(highlight));
+    }
+    assert.throws(() => parseCardConfig(withHighlight(true)), /highlight: true is not series or none/);
   });
 });

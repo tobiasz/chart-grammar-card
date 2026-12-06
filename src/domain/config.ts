@@ -287,6 +287,10 @@ export interface HeaderItemConfig {
 /** TanStack's focus presets. */
 export type FocusPreset = 'nearest' | 'nearest-x' | 'nearest-y' | 'group-x' | 'group-y';
 
+/** `highlight:` while a point is focused: the other series dim (`series`), or nothing changes (`none`). */
+export const HIGHLIGHT_MODES = ['series', 'none'] as const;
+export type HighlightMode = (typeof HIGHLIGHT_MODES)[number];
+
 export interface ThemeConfig {
   foreground?: string;
   muted?: string;
@@ -364,6 +368,8 @@ export interface CardConfig {
   theme?: ThemeConfig;
   /** TanStack focus; default group-x with series marks. */
   focus?: FocusPreset;
+  /** Series highlighting on focus; default `series` when one plot draws two or more series. `false` = `none`. */
+  highlight?: HighlightMode | false;
   /** The JS escape hatch: a function body returning a TanStack spec or definition. */
   definition?: string;
   /** The accessible description and the table view. */
@@ -382,7 +388,17 @@ export function parseCardConfig(raw: unknown): CardConfig {
   if (!config.marks && !config.definition) throw new Error('Missing `marks:` (chart layers)');
   checkDatasets(config.data);
   checkAccessibility(config.accessibility);
+  highlightMode(config);
   return config;
+}
+
+/** The card's `highlight:` (undefined: the default; `false` is `none`); any other value is a config error. */
+export function highlightMode(config: CardConfig): HighlightMode | undefined {
+  const h: unknown = config.highlight;
+  if (h === undefined) return undefined;
+  if (h === false) return 'none';
+  if (typeof h === 'string' && (HIGHLIGHT_MODES as readonly string[]).includes(h)) return h as HighlightMode;
+  throw new Error(`highlight: ${quote(h)} is not ${HIGHLIGHT_MODES.join(' or ')}`);
 }
 
 // --- Datasets: sources, derived datasets and their order ---------------------------------------------------------
