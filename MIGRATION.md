@@ -24,7 +24,8 @@ colors, units and header states. README.md describes the target format; read it 
    header states.
 3. **One y axis.** Several `yaxis` with the same unit become one axis. Axes with different units are two measures:
    propose two cards or a `facet`. Build a second axis (a named scale, `scales.<name>: {channel: y, side: right}` and
-   `yScale: <name>` on the mark) only when the user asks for it.
+   `yScale: <name>` on the mark; it takes `domain`, `format`, `ticks` and `nice` like `y`) only when the user asks
+   for it.
 4. **JS expressions** in apexcharts-card are function bodies (`transform: "return x / 1000;"`, `EVAL:function…`). Here
    they are expressions after `=`, or bare in `transform` / `filter`:
    - `transform` gets the number `v` (the state is already a number): `return x / 1000;` → `v / 1000`. `null` drops

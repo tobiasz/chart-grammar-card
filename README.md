@@ -348,7 +348,8 @@ scales:
   # of the user's profile
   # format: a time pattern ('HH:mm', 'd.MM', 'MMM yyyy'), {unit, precision} or an expression "= v.toFixed(1)"
   # with {precision} the ticks step by at least 10^-precision (precision: 0 = whole numbers), so labels never repeat
-  # axis: false hides the axis; extra named scales: {channel: y, side: right} + `yScale: name` on a mark
+  # axis: false hides the axis
+  power: {channel: y, side: right, domain: [0, null], format: {unit: W, precision: 0}}   # a named scale
 color:
   type: continuous                # interpolates between the range colors (hex); without type: categories
   range: ['#1e1b4b', '#8b7cf6', '#fbbf24']
@@ -359,6 +360,11 @@ facet: {data: rooms, by: series, columns: 3, minWidth: 140, gap: 12, axes: outer
 tooltip:
   title: "= at('defrost') ? 'Defrosting' : 'Heating ' + fmt(at('hz'), 0) + ' Hz'"
 ```
+
+A named scale (`scales.power` with `yScale: power` on the marks that use it; `channel: x` for an x scale) takes the
+options of `x` and `y`: `domain` (with `null` ends and `"= min - 5"` over the marks bound to it), `nice`, `ticks`,
+`format`, `label`, `grid` (off unless set, so a second axis draws no second grid) and `side`. `x` and `y` are computed
+from their own marks only.
 
 An axis type is inferred from the first mark with a field on that axis (dates: `time`; text, or numbers on category
 marks such as `cell` and `barY`: `band`; else `linear`), else from the first `"= …"` channel on it (`x: "= new

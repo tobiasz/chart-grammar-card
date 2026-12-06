@@ -1,6 +1,7 @@
-// `scales:` → TanStack position scales. The x and y types are inferred from the data (dates: time, text or
-// category marks: band, else linear); time axes span the window; linear domains may end at null (from the data) or
-// at an expression over the data extent; band axes over derived fields cover every slot of the window.
+// `scales:` → TanStack position scales: x, y and named scales (`yScale: power` on a mark), each over the marks bound
+// to it. Types are inferred from the data (dates: time, text or category marks: band, else linear); time axes span
+// the window; linear domains may end at null (from the data) or at an expression over the data extent; band axes
+// over derived fields cover every slot of the window.
 
 import type { ChartAxisPresentationOptions, ChartPositionScaleOptions, InferableScaleLike } from '@tanstack/charts';
 import { scaleBand } from '@tanstack/charts/scales/band';
@@ -118,6 +119,12 @@ function scaleFactory(ctx: CardContext, type: ScaleType, s: ScaleConfig): ScaleF
   }
 }
 
+/** A position scale: its id (x, y or a name) and the channel it lays out. */
+interface ScaleTarget {
+  id: string;
+  channel: 'x' | 'y';
+}
+
 /** Values of an axis field from the first mark that has one: it picks the default scale type and categories. */
 interface AxisSample {
   name: string;
@@ -127,12 +134,12 @@ interface AxisSample {
   key: string | null;
 }
 
-// Marks with data, and their YAML options.
-function dataMarks(ctx: CardContext): [string, MarkOptionsConfig][] {
+// Marks with data bound to the scale (`xScale` / `yScale`, x and y by default), and their YAML options.
+function dataMarks(ctx: CardContext, { id, channel }: ScaleTarget): [string, MarkOptionsConfig][] {
   const out: [string, MarkOptionsConfig][] = [];
   for (const entry of ctx.config.marks || []) {
     const [name = '', o] = markEntry(entry) ?? [];
-    if (o && !isDatalessMarkName(name)) out.push([name, o]);
+    if (o && !isDatalessMarkName(name) && (o[`${channel}Scale`] ?? channel) === id) out.push([name, o]);
   }
   return out;
 }
@@ -158,10 +165,11 @@ function isCategoryAxis(name: string, axis: 'x' | 'y'): boolean {
   return false;
 }
 
-function sample(ctx: CardContext, axis: 'x' | 'y', data: Datasets): AxisSample | null {
+function sample(ctx: CardContext, target: ScaleTarget, data: Datasets): AxisSample | null {
+  const axis = target.channel;
   // A category mark on the axis decides first, wherever it is in the list: a band under bars must not turn the
   // bars' hour axis into a numeric one.
-  const marks = dataMarks(ctx);
+  const marks = dataMarks(ctx, target);
   const ordered = [...marks.filter(([name]) => isCategoryAxis(name, axis)), ...marks.filter(([name]) => !isCategoryAxis(name, axis))];
   for (const [name, o] of ordered) {
     const field = axisFields(o, axis)[0];
@@ -173,7 +181,7 @@ function sample(ctx: CardContext, axis: 'x' | 'y', data: Datasets): AxisSample |
   }
   // No mark names a field on the axis: the first "= …" channel on it decides (x: "= new Date(…)" is a time axis),
   // else the values of a rule on it (ruleX: {values: "= [new Date(range.now)]"} while the datasets are empty).
-  for (const [name, o] of dataMarks(ctx)) {
+  for (const [name, o] of marks) {
     const read = rowAccessor(ctx, [o[axis], o[`${axis}1`], o[`${axis}2`]].find(isExpression));
     const rows = read && rowsOrNull(ctx, o, data);
     if (!read || !rows) continue;
@@ -184,7 +192,7 @@ function sample(ctx: CardContext, axis: 'x' | 'y', data: Datasets): AxisSample |
       // the mark reports it
     }
   }
-  for (const [name, o] of dataMarks(ctx)) {
+  for (const [name, o] of marks) {
     if (!name.endsWith(axis.toUpperCase()) || axisFields(o, axis).length) continue;
     const values = (rowsOrNull(ctx, o, data) ?? []).filter((r) => r instanceof Date || typeof r === 'number');
     if (values.length) return { name, field: null, values, key: markDatasetKey(ctx, o) };
@@ -192,19 +200,30 @@ function sample(ctx: CardContext, axis: 'x' | 'y', data: Datasets): AxisSample |
   return null;
 }
 
-// Every number on an axis: the axis fields of all marks, and numeric `values` (thresholds) of marks on that axis.
-function axisValues(ctx: CardContext, axis: 'x' | 'y', data: Datasets): number[] {
+// Every number on a scale: the axis channels (fields and "= …" expressions) of the marks bound to it, and numeric
+// `values` (thresholds) of rules on it.
+function axisValues(ctx: CardContext, target: ScaleTarget, data: Datasets): number[] {
+  const axis = target.channel;
   const out: number[] = [];
-  for (const [name, o] of dataMarks(ctx)) {
+  const push = (v: unknown): void => {
+    if (typeof v === 'number' && Number.isFinite(v)) out.push(v);
+  };
+  for (const [name, o] of dataMarks(ctx, target)) {
     const rows = rowsOrNull(ctx, o, data);
     if (!rows) continue;
+    const channels = [o[axis], o[`${axis}1`], o[`${axis}2`]];
     const fields = axisFields(o, axis);
+    const expressions = channels.filter(isExpression).map((c) => rowAccessor(ctx, c)).filter((f) => f !== null);
     for (const r of rows) {
-      if (typeof r === 'number' && fields.length === 0 && name.endsWith(axis.toUpperCase())) out.push(r);
+      if (typeof r === 'number' && fields.length === 0 && !expressions.length && name.endsWith(axis.toUpperCase())) push(r);
       else if (r && typeof r === 'object') {
-        for (const f of fields) {
-          const v = fieldValue(r, f);
-          if (typeof v === 'number' && Number.isFinite(v)) out.push(v);
+        for (const f of fields) push(fieldValue(r, f));
+        for (const read of expressions) {
+          try {
+            push(read(r));
+          } catch {
+            // the mark reports it
+          }
         }
       }
     }
@@ -236,9 +255,10 @@ function periods<T>({ start, end }: ChartWindow, unit: 'day' | 'month' | 'year',
   return out;
 }
 
-// `domain: [0, null]` (end from the data) or `["= min - 5", "= max + 5"]` (expressions over the data extent).
-function resolveLinearDomain(ctx: CardContext, domain: readonly DomainEnd[], axis: 'x' | 'y', data: Datasets): unknown[] {
-  const values = axisValues(ctx, axis, data);
+// `domain: [0, null]` (end from the data) or `["= min - 5", "= max + 5"]` (expressions over the data extent of the
+// marks on the scale).
+function resolveLinearDomain(ctx: CardContext, domain: readonly DomainEnd[], target: ScaleTarget, data: Datasets): unknown[] {
+  const values = axisValues(ctx, target, data);
   const min = values.length ? Math.min(...values) : 0;
   const max = values.length ? Math.max(...values) : 1;
   return domain.map((d, i) => {
@@ -248,22 +268,22 @@ function resolveLinearDomain(ctx: CardContext, domain: readonly DomainEnd[], axi
   });
 }
 
-// The domain of x or y: from YAML, the window (time x), derived or seen categories, or the facet data (y).
+// The domain of a scale: from YAML, the window (time x), derived or seen categories, or the facet data (y).
 function axisDomain(
   ctx: CardContext,
   s: ScaleConfig,
   type: ScaleType,
-  axis: 'x' | 'y',
+  target: ScaleTarget,
   found: AxisSample | null,
   data: Datasets,
   faceted: boolean,
 ): readonly unknown[] | undefined {
   let domain: readonly unknown[] | undefined = s.domain;
   const temporal = type === 'time' || type === 'utc';
-  if (!domain && temporal && axis === 'x') domain = [new Date(ctx.range.start), new Date(ctx.range.end)];
+  if (!domain && temporal && target.channel === 'x') domain = [new Date(ctx.range.start), new Date(ctx.range.end)];
   if (domain && temporal) domain = domain.map((d) => (d instanceof Date ? d : new Date(d as string | number)));
   if (s.domain && type === 'linear' && s.domain.some((d) => d === null || typeof d === 'string')) {
-    domain = resolveLinearDomain(ctx, s.domain, axis, data);
+    domain = resolveLinearDomain(ctx, s.domain, target, data);
   }
   if (domain || !found) return domain;
   if (type === 'band' || type === 'point') {
@@ -274,7 +294,7 @@ function axisDomain(
     const unique = [...new Set(found.values)];
     return typeof unique[0] === 'number' ? unique.sort((a, b) => Number(a) - Number(b)) : unique;
   }
-  if (faceted && axis === 'y' && type === 'linear') {
+  if (faceted && target.id === 'y' && type === 'linear') {
     // Every cell gets the same y domain: the extent of the whole faceted dataset.
     const rows = ownValue(ctx.data, ctx.config.facet?.data ?? defaultDataset(ctx.config)) || [];
     const field = found.field;
@@ -293,61 +313,49 @@ function scaleInput(factory: ScaleFactory, domain: readonly unknown[] | undefine
   return instance;
 }
 
+// x, y or a named scale over the marks bound to it. Named scales (`yScale: power`) are on the y channel unless
+// `channel: x`; only y draws a grid by default (a second axis would draw a second one).
 function positionScale(
   ctx: CardContext,
-  axis: 'x' | 'y',
+  target: ScaleTarget,
   yaml: ScaleConfig | null | false | undefined,
   data: Datasets,
   faceted: boolean,
 ): PositionScale {
   if (yaml === null || yaml === false) return null;
   const s: ScaleConfig = { ...(yaml || {}) };
-  const found = sample(ctx, axis, data);
+  const axis = target.channel;
+  const found = sample(ctx, target, data);
   const first = found?.values[0];
   const categories = found && (typeof first === 'string' || (CATEGORY_MARKS.includes(found.name) && typeof first === 'number'
     && !(axis === 'y' && found.name === 'barY') && !(axis === 'x' && found.name === 'barX')));
   const type = scaleType(s.type || (first instanceof Date ? 'time' : categories ? 'band' : 'linear'));
   const factory = scaleFactory(ctx, type, s);
-  const out: ChartPositionScaleOptions = { scale: scaleInput(factory, axisDomain(ctx, s, type, axis, found, data, faceted), s.padding) };
+  const out: ChartPositionScaleOptions = { scale: scaleInput(factory, axisDomain(ctx, s, type, target, found, data, faceted), s.padding) };
   out.axis = axisOptions(ctx, s, type, axis);
   if (type === 'linear') out.nice = niceOption(ctx, s, out.axis, axis);
   else if (s.nice !== undefined) out.nice = s.nice;
-  if (axis === 'y' && type === 'linear') out.grid = s.grid ?? true;
+  if (target.id === 'y' && type === 'linear') out.grid = s.grid ?? true;
   else if (s.grid !== undefined) out.grid = s.grid;
   if (s.reverse !== undefined) out.reverse = s.reverse;
   if (s.side !== undefined) out.side = s.side;
-  if (s.channel !== undefined) out.channel = s.channel;
+  if (target.id !== 'x' && target.id !== 'y') out.channel = axis;
   if (s.viewport !== undefined) out.viewport = asTanStackOptions(s.viewport);
   return out;
-}
-
-// A named scale (`yScale: power` on a mark): linear by default, on the y channel.
-function namedScale(ctx: CardContext, s: ScaleConfig): ChartPositionScaleOptions {
-  const type = scaleType(s.type || 'linear');
-  const factory = scaleFactory(ctx, type, s);
-  const channelName = s.channel || 'y';
-  const axis = axisOptions(ctx, s, type, channelName);
-  return {
-    channel: channelName,
-    scale: s.domain ? factory().domain(s.domain) : factory,
-    axis,
-    ...(s.side ? { side: s.side } : {}),
-    ...(type === 'linear' ? { nice: niceOption(ctx, s, axis, channelName) } : {}),
-  };
 }
 
 /** The position scales: x, y, the hidden 0–1 scales of full-size marks, and the named scales. */
 export function buildScales(ctx: CardContext, data: Datasets, full: Layers['full'], faceted: boolean): PositionScales {
   const yaml = ctx.config.scales || {};
   const scales: PositionScales = {
-    x: positionScale(ctx, 'x', yaml['x'], data, faceted),
-    y: positionScale(ctx, 'y', yaml['y'], data, faceted),
+    x: positionScale(ctx, { id: 'x', channel: 'x' }, yaml['x'], data, faceted),
+    y: positionScale(ctx, { id: 'y', channel: 'y' }, yaml['y'], data, faceted),
   };
   if (full.x) scales['_full_x'] = { channel: 'x', scale: scaleLinear().domain([0, 1]), axis: false };
   if (full.y) scales['_full_y'] = { channel: 'y', scale: scaleLinear().domain([0, 1]), axis: false };
   for (const [name, s] of Object.entries(yaml)) {
     if (name === 'x' || name === 'y' || !s) continue;
-    scales[name] = namedScale(ctx, s);
+    scales[name] = positionScale(ctx, { id: name, channel: s.channel === 'x' ? 'x' : 'y' }, s, data, faceted);
   }
   return scales;
 }

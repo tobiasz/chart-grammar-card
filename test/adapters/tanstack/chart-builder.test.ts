@@ -65,6 +65,34 @@ describe('marks and scales', () => {
     assert.deepEqual(domainOf(scene, 'y'), [35, 45]);
   });
 
+  it('resolves the domain of a named scale like y, over the marks bound to it', () => {
+    const data = { t: series([20, 22, 21]), p: series([1.2, 3.4, 2.5]) };
+    const config = (power: object, y: object = {}): CardConfig => ({
+      data: { t: { history: 'sensor.t' }, p: { history: 'sensor.p' } },
+      marks: [
+        { lineY: { data: 't', x: 't', y: 'v' } },
+        { lineY: { data: 'p', x: 't', y: '= d.v * 1000', yScale: 'power' } },
+        { ruleY: { values: [4500], yScale: 'power' } },
+      ],
+      scales: { y: { domain: ['= min - 1', '= max + 1'], nice: false, ...y }, power: { channel: 'y', side: 'right', ...power } },
+    });
+    // y: only the temperature marks (the power line and its rule are on `power`).
+    const scene = sceneOf(builder(config({ domain: [0, null], nice: false }), data));
+    assert.deepEqual(domainOf(scene, 'y'), [19, 23]);
+    assert.deepEqual(domainOf(scene, 'power'), [0, 4500], 'null ends from the expression channel and the rule on the scale');
+    const expressions = sceneOf(builder(config({ domain: ['= min - 200', '= max + 200'], nice: false }), data));
+    assert.deepEqual(domainOf(expressions, 'power'), [1000, 4700]);
+    // nice, ticks, format and grid as on y; a named scale has no grid unless it asks for one.
+    const shaped = builder(config({ domain: [null, null], ticks: 3, format: { unit: 'W', precision: 0 }, grid: true }), data).spec();
+    assert.equal(shaped.scales['power']?.grid, true);
+    assert.equal(shaped.scales['power']?.side, 'right');
+    assert.equal(shaped.scales['power']?.channel, 'y');
+    assert.equal(builder(config({}), data).spec().scales['power']?.grid, undefined);
+    const shapedScene = tc.createChartScene(tc.defineChart(shaped), { width: 600, height: 220 });
+    assert.deepEqual(domainOf(shapedScene, 'power'), [1000, 5000], 'niced with 3 ticks');
+    assert.deepEqual(ticksOf(shapedScene, 'power'), ['1000 W', '2000 W', '3000 W', '4000 W', '5000 W']);
+  });
+
   it('puts labeled marks without paint into the color scale', () => {
     const data = { t: series([1, 2]) };
     const config: CardConfig = {
