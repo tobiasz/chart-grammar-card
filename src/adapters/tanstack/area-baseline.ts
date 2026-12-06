@@ -24,11 +24,18 @@ export function baselineArea(name: 'areaY' | 'areaX', area: AreaFunction, rows: 
   const probe = area(rows, { ...options, [start]: Number.NaN });
   return tc.createMark((context) => {
     const { render: _draws, ...initialized } = probe.initialize(context);
+    // The layout may run several times (margins converging): one area per baseline.
+    const filled = new Map<number, ReturnType<AnyMark['initialize']>>();
     return {
       ...initialized,
       resolveLayout(layout: MarkResolvedLayoutContext) {
-        const filled = area(rows, { ...options, [start]: baseline(layout.scales[scaleId]?.domain) }).initialize(context);
-        return { render: filled.render, ...(filled.states ? { states: filled.states } : {}) };
+        const from = baseline(layout.scales[scaleId]?.domain);
+        let mark = filled.get(from);
+        if (!mark) {
+          mark = area(rows, { ...options, [start]: from }).initialize(context);
+          filled.set(from, mark);
+        }
+        return { render: mark.render, ...(mark.states ? { states: mark.states } : {}) };
       },
     };
   }, probe.motion, probe.renderer);
