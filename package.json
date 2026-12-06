@@ -1,6 +1,6 @@
 {
   "name": "chart-grammar-card",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Home Assistant card: TanStack Charts marks in YAML, fed by history and statistics",
   "scripts": {
     "build": "node build.mjs",

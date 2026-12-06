@@ -260,11 +260,16 @@ dashboard administrators can change that configuration; do not paste expressions
 
 ## Development
 
+The card is strict TypeScript in layers (domain, application, adapters, UI; see
+[docs/architecture.md](docs/architecture.md)). Node 24 runs the sources and tests directly, without a build step.
+
 ```sh
 npm install
-npm test         # node:test, data layer and chart building without a browser
-npm run build    # dist/chart-grammar-card.js (minified, third-party licenses appended)
-npm run dev      # dist/chart-grammar-card-dev.js, element <chart-grammar-card-dev>, next to an installed card
+npm test           # node:test in three time zones, without a browser: the layers, the card element, every
+                   # documented card and the built bundle
+npm run typecheck  # tsc over src/ and test/
+npm run build      # dist/chart-grammar-card.js (minified, third-party licenses appended)
+npm run dev        # dist/chart-grammar-card-dev.js, element <chart-grammar-card-dev>, next to an installed card
 ```
 
 ## License
