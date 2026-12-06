@@ -6,7 +6,7 @@ import type { ChartTheme, ChartValue, StaticChartDefinition } from '@tanstack/ch
 import type { LinearScale } from '@tanstack/charts/scales/linear';
 import type { EntityInfo } from '../../application/ports.ts';
 import type { CardConfig, FormatConfig } from '../../domain/config.ts';
-import { compileChartExpression, isExpression, type NumberFormat } from '../../domain/expression.ts';
+import { compileChartExpression, type ExpressionFormat, isExpression } from '../../domain/expression.ts';
 import type { Datasets } from '../../domain/rows.ts';
 import type { ChartWindow } from '../../domain/time.ts';
 import type { Formatter } from '../format.ts';
@@ -47,8 +47,8 @@ export interface CardContext {
   readonly hass: unknown;
   readonly entities: EntityInfo;
   readonly fmt: Formatter;
-  /** `fmt` in expressions: fmt(v, decimals). */
-  readonly num: NumberFormat;
+  /** `fmt` in expressions: fmt(v, decimals), fmt.date(d, pattern), fmt.time(d), fmt.day(d), fmt.month(d). */
+  readonly num: ExpressionFormat;
   readonly theme: CardTheme;
   /** helpers.scaleTime is the card's local-time scale, with its tick labels. */
   readonly helpers: Helpers & { scaleTime: TimeScaleFactory };

@@ -66,7 +66,7 @@ export class ChartBuilder {
       hass: hass || { states: {} },
       entities,
       fmt,
-      num: (v, p) => fmt.number(v, p),
+      num: fmt.expression,
       theme: { ...theme, ...(config.theme || {}) },
       helpers: this.helpers,
       scaleLinear: scaleLinearLocale(fmt),

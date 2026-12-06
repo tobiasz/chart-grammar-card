@@ -31,10 +31,12 @@ colors, units and header states. README.md describes the target format; read it 
      the point (a gap). Turn several statements into one expression or `(() => { … })()`.
    - A text state (`on`/`off`, modes) does not reach `transform`, because it is not a number: use `as: intervals` with
      `when` and a `rect` mark (intervals `start`–`end`).
-   - Axis formatters (`yaxis.labels.formatter`) → `scales.y.format` (`{unit, precision}` or `"= …"` with `v`).
-   - A custom tooltip (`tooltip.custom`) → `tooltip: "= …"` on a mark (`d` row, `p` point, `fmt(v, decimals)`). A
-     custom line replaces the default one entirely (no label in front). Different decimals per series in one mark:
-     `precision: {bought: 0, sold: 2}` (keys are `series` values or the `label`).
+   - Axis formatters (`yaxis.labels.formatter`, `xaxis.labels.format`) → `scales.y.format` (`{unit, precision}`, `"= …"`
+     with `v`, or a time pattern such as `'MMM yyyy'`; README, "Formats and `fmt`").
+   - A custom tooltip (`tooltip.custom`) → `tooltip: "= …"` on a mark (`d` row, `p` point, `fmt(v, decimals)` and the
+     date helpers `fmt.date(d, 'd MMMM yyyy')`, `fmt.time(d)`, `fmt.day(d)`, `fmt.month(d)`). A custom line replaces
+     the default one entirely (no label in front). Different decimals per series in one mark: `precision: {bought: 0,
+     sold: 2}` (keys are `series` values or the `label`).
    - Logic over several series at once (e.g. "which one is active") → `tooltip.title` on the card. The expression gets
      `x` (the hovered time) and `at('dataset')`: the dataset's `v` at that time (`at('dataset', 'field')` for another
      field, `null` when missing), and for an `as: intervals` dataset the interval row containing `x`, or `null`. Set

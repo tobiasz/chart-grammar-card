@@ -319,7 +319,7 @@ Card additions (removed before the mark is handed to TanStack):
 | `x: full` / `y: full` | a `rect` or band across the whole width / height (e.g. periods when a device ran) |
 | `decorative: true` | no pointer target (backgrounds, bands) |
 | `label`, `unit`, `precision` | label, unit and decimals in the tooltip (`precision: {series name: 2}` per series) |
-| `tooltip: "= …"` / `false` | a custom tooltip line (`d` row, `p` point, `fmt(v, decimals)`), or no line |
+| `tooltip: "= …"` / `false` | a custom tooltip line (`d` row, `p` point, [`fmt`](#formats-and-fmt)), or no line |
 
 Lines, areas, dots and differences get a `z` automatically: the mark's `label`, otherwise the entity name (`series`;
 for wide rows the column name from `names`). With several entities a labelled mark gets `label · series`. When two
@@ -346,7 +346,7 @@ scales:
   # domain: [0, null] (end from the data) or ["= min - 5", "= max + 5"] (min and max of all marks on the axis)
   # ticks: a count; by default about one per 30 px so `nice` stays tight; default tick labels use the number format
   # of the user's profile
-  # format: a time pattern ('HH:mm', 'd.MM', 'ddd'), {unit, precision} or an expression "= v.toFixed(1)"
+  # format: a time pattern ('HH:mm', 'd.MM', 'MMM yyyy'), {unit, precision} or an expression "= v.toFixed(1)"
   # axis: false hides the axis; extra named scales: {channel: y, side: right} + `yScale: name` on a mark
 color:
   type: continuous                # interpolates between the range colors (hex); without type: categories
@@ -368,6 +368,35 @@ Date(…)"`), else from a rule's `values` (`ruleX` at now).
 mark's `id`, `datum`, `xValue`, `yValue`). Marks with `tooltip: false` add no lines, so a title can build the whole
 tooltip.
 
+### Formats and `fmt`
+
+A `format` (of `scales.<axis>`, `axis.ticks` or a legend) is `{unit, precision}` (at most `precision` decimals, default
+1), an expression `"= …"` over the value `v`, or a time pattern of these tokens (other text stays as it is):
+
+| Token | Example | Token | Example |
+| --- | --- | --- | --- |
+| `yyyy` | 2026 | `ddd` | Sun, niedz. (short weekday) |
+| `yy` | 26 | `dd` | 06 |
+| `MMMM` | December, grudzień (with a day: "6 grudnia") | `d` | 6 |
+| `MMM` | Dec, gru | `HH` | 14 |
+| `MM` | 12 | `mm` | 05 |
+
+Month and weekday names follow the language of the user's profile; next to a day (`d MMMM`) a month name takes the form
+a date writes, which differs in some languages. Every chart expression (channels, `values`, formats, domain ends, a
+mark's `tooltip`, `tooltip.title`, facet labels and `definition`) has `fmt`:
+
+- `fmt(v, decimals)`: a number in the user's number format, at most `decimals` decimals (default 1), "–" for no number;
+- `fmt.date(d, 'd MMMM yyyy')`: a date by a time pattern; `fmt.date(d)`: the localized date ("6.12.2026", "12/6/2026");
+- `fmt.time(d)`: the time of day as tooltips show it ("14:00", "2:00 PM");
+- `fmt.day(d)`, `fmt.month(d)`: the labels of the derived `day` and `month` fields ("6.12", "gru 2026").
+
+`d` is a Date, a time in ms or a time text as in data (ISO 8601, a date, a local time); anything else gives "–":
+
+```yaml
+tooltip:
+  title: "= fmt.date(x, 'ddd d MMMM, HH:mm')"
+```
+
 ## JS escape hatch
 
 `definition` is a JS function body that gets the data and the whole TanStack API and returns a spec
@@ -388,8 +417,8 @@ definition: |
 
 In scope: `data`, `tc` (the whole `@tanstack/charts` module), `helpers` (`scaleTime` (local-time ticks, as
 `type: time`), `scaleUtc`, `scaleLinear`, `scaleBand`, `scalePoint`, `scaleOrdinal`, `d3Curve`, `d3AreaXCurve`,
-`decorative`, `tooltip`), `hass`, `range` (`{start, end, now}`), `fmt` (the number formatter, `fmt(v, decimals)`, as in
-expressions), `theme`. A returned spec without `tooltip` gets the card's tooltip (time heading, `group: value` lines);
+`decorative`, `tooltip`), `hass`, `range` (`{start, end, now}`), `fmt` (the number formatter with its date helpers, as
+in [expressions](#formats-and-fmt)), `theme`. A returned spec without `tooltip` gets the card's tooltip (time heading, `group: value` lines);
 return `tooltip: false` for none or your own `{use: helpers.tooltip, …}`.
 
 Custom marks are registered from another module and used in YAML like any other:

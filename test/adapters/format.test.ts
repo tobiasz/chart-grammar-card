@@ -32,4 +32,35 @@ describe('formatter', () => {
     assert.equal(pl.number(1.25, 'two'), '1,3');
     assert.equal(createFormatter({ language: 'en', number_format: 'decimal_comma' }).fixed(1234.5, 1), '1.234,5');
   });
+
+  it('writes time patterns with years and localized month names (the form a date writes, next to a day)', () => {
+    const pl = createFormatter({ language: 'pl' });
+    const en = createFormatter({ language: 'en' });
+    const d = at(14, 5);
+    assert.equal(pl.pattern('d.MM.yyyy HH:mm')(d), '6.12.2026 14:05');
+    assert.equal(pl.pattern('dd.MM.yy')(new Date(2027, 0, 3)), '03.01.27');
+    assert.equal(pl.pattern('MMMM yyyy')(d), 'grudzień 2026');
+    assert.equal(pl.pattern('d MMMM')(d), '6 grudnia');
+    assert.equal(pl.pattern('MMM')(d), 'gru');
+    assert.equal(en.pattern('ddd d MMM')(d), 'Sun 6 Dec');
+    assert.equal(en.pattern('MMMM')(d), 'December');
+    assert.equal(en.pattern('HH:mm')('later'), 'later', 'not a date: as it is');
+  });
+
+  it('gives expressions fmt(v, decimals) with date helpers', () => {
+    const { expression: fmt } = createFormatter({ language: 'pl' });
+    const d = at(14, 5);
+    assert.equal(fmt(1.25, 1), '1,3');
+    assert.equal(fmt(2), '2');
+    assert.equal(fmt.date(d, 'd MMMM yyyy'), '6 grudnia 2026');
+    assert.equal(fmt.date(d), '6.12.2026');
+    assert.equal(fmt.time(d), '14:05');
+    assert.equal(fmt.day(d), '6.12');
+    assert.equal(fmt.month(d), 'gru 2026');
+    // ms and time texts as in data; anything else is a dash.
+    assert.equal(fmt.month(d.getTime()), 'gru 2026');
+    assert.equal(fmt.day('2026-11-02'), '2.11');
+    assert.equal(createFormatter({ language: 'en' }).expression.month('2026-11-02T10:00:00Z'), 'Nov 2026');
+    for (const v of [null, undefined, 'soon', {}]) assert.equal(fmt.date(v), '–');
+  });
 });

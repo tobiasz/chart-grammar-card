@@ -3,7 +3,7 @@
 // `tooltip: false` has none.
 
 import * as tc from '@tanstack/charts';
-import { compileFunctionBody, type NumberFormat } from '../../domain/expression.ts';
+import { compileFunctionBody, type ExpressionFormat } from '../../domain/expression.ts';
 import { dictionary } from '../../domain/objects.ts';
 import type { Datasets } from '../../domain/rows.ts';
 import type { ChartWindow } from '../../domain/time.ts';
@@ -19,7 +19,7 @@ export interface DefinitionApi {
   helpers: CardContext['helpers'];
   hass: unknown;
   range: ChartWindow;
-  fmt: NumberFormat;
+  fmt: ExpressionFormat;
   theme: CardTheme;
 }
 

@@ -1,6 +1,7 @@
 // Number and date formatting that follows the user's Home Assistant profile (hass.locale), through Intl.
 
-import type { NumberFormat } from '../domain/expression.ts';
+import type { ExpressionFormat, NumberFormat } from '../domain/expression.ts';
+import { parseTime } from '../domain/time.ts';
 
 /** hass.locale: the profile's language, number format and time format. */
 export interface LocaleSettings {
@@ -23,9 +24,18 @@ export interface Formatter {
   /** The month and its year, short: "gru 2026", "Dec 2026" (the derived `month` field). */
   month(d: Date): string;
   dateTime(d: Date): string;
-  /** A time pattern from YAML: HH, mm, d, dd, MM, ddd (short weekday). */
+  /**
+   * A time pattern from YAML: yyyy, yy, MMMM (month name), MMM (short month name), MM, ddd (short weekday), dd, d,
+   * HH, mm; any other text as it is.
+   */
   pattern(p: string): (d: unknown) => string;
+  /** `fmt` in expressions: `number`, with the date helpers. */
+  expression: ExpressionFormat;
 }
+
+// Pattern tokens, longest first.
+const PATTERN_TOKENS = /yyyy|yy|MMMM|MMM|MM|ddd|dd|d|HH|mm/g;
+const DAY_TOKEN = /(?<!d)dd?(?!d)/;
 
 // hass.locale.number_format → Intl locale (same mapping as the Home Assistant frontend).
 function numberLocale(language: string, format: string | undefined): string | string[] | undefined {
@@ -88,6 +98,18 @@ function buildFormatter(locale: LocaleSettings): Formatter {
   const dayFmt = new Intl.DateTimeFormat(language, { day: 'numeric', month: 'numeric' });
   const weekdayFmt = new Intl.DateTimeFormat(language, { weekday: 'short' });
   const monthFmt = new Intl.DateTimeFormat(language, { month: 'short', year: 'numeric' });
+  const dateFmt = new Intl.DateTimeFormat(language, { day: 'numeric', month: 'numeric', year: 'numeric' });
+  // Month names: on their own ("listopad"), or as a date writes them ("6 listopada"), taken from a formatted day.
+  const names = new Map<string, Intl.DateTimeFormat>();
+  const monthName = (d: Date, month: 'long' | 'short', withDay: boolean): string => {
+    const k = `${month}|${withDay}`;
+    let format = names.get(k);
+    if (!format) {
+      format = new Intl.DateTimeFormat(language, withDay ? { day: 'numeric', month } : { month });
+      names.set(k, format);
+    }
+    return withDay ? format.formatToParts(d).find((part) => part.type === 'month')?.value ?? '' : format.format(d);
+  };
   const numbers = new Map<string, Intl.NumberFormat>();
   const numberWith = (min: number, max: number): Intl.NumberFormat => {
     const k = `${min}|${max}`;
@@ -99,13 +121,42 @@ function buildFormatter(locale: LocaleSettings): Formatter {
     return format;
   };
   const pad = (n: number): string => String(n).padStart(2, '0');
+  const pattern = (p: string): ((d: unknown) => string) => {
+    const withDay = DAY_TOKEN.test(p.replace(/ddd+/g, ''));
+    return (d) => {
+      if (!(d instanceof Date)) return String(d);
+      const parts: Readonly<Record<string, () => string>> = {
+        yyyy: () => String(d.getFullYear()), yy: () => pad(d.getFullYear() % 100),
+        MMMM: () => monthName(d, 'long', withDay), MMM: () => monthName(d, 'short', withDay), MM: () => pad(d.getMonth() + 1),
+        ddd: () => weekdayFmt.format(d), dd: () => pad(d.getDate()), d: () => String(d.getDate()),
+        HH: () => pad(d.getHours()), mm: () => pad(d.getMinutes()),
+      };
+      return p.replace(PATTERN_TOKENS, (t) => parts[t]?.() ?? t);
+    };
+  };
+  const number: NumberFormat = (v, precision = 1) => {
+    if (!isNumeric(v)) return '–';
+    return numberWith(0, fractionDigits(precision, 1)).format(Number(v) || 0);
+  };
+  // A date for the helpers of `fmt`: a Date, ms or a time text as in data.
+  const dateOf = (v: unknown): Date | null => {
+    const t = parseTime(v);
+    return t === null ? null : new Date(t);
+  };
+  const withDate = (write: (d: Date) => string) => (v: unknown): string => {
+    const d = dateOf(v);
+    return d ? write(d) : '–';
+  };
+  const expression: ExpressionFormat = Object.assign((v: unknown, precision?: unknown) => number(v, precision), {
+    date: (v: unknown, p?: string) => withDate((d) => (typeof p === 'string' ? pattern(p)(d) : dateFmt.format(d)))(v),
+    time: withDate((d) => timeFmt.format(d)),
+    day: withDate((d) => dayFmt.format(d)),
+    month: withDate((d) => monthFmt.format(d)),
+  });
 
   return {
     language,
-    number(v, precision = 1) {
-      if (!isNumeric(v)) return '–';
-      return numberWith(0, fractionDigits(precision, 1)).format(Number(v) || 0);
-    },
+    number,
     fixed(v, decimals = 0) {
       if (!isNumeric(v)) return '–';
       const d = fractionDigits(decimals, 0);
@@ -116,15 +167,7 @@ function buildFormatter(locale: LocaleSettings): Formatter {
     weekday: (d) => weekdayFmt.format(d),
     month: (d) => monthFmt.format(d),
     dateTime: (d) => `${dayFmt.format(d)} ${timeFmt.format(d)}`,
-    pattern(p) {
-      return (d) => {
-        if (!(d instanceof Date)) return String(d);
-        const parts: Readonly<Record<string, string>> = {
-          ddd: weekdayFmt.format(d), dd: pad(d.getDate()), d: String(d.getDate()),
-          HH: pad(d.getHours()), mm: pad(d.getMinutes()), MM: pad(d.getMonth() + 1),
-        };
-        return p.replace(/ddd|dd|d|HH|mm|MM/g, (t) => parts[t] ?? t);
-      };
-    },
+    pattern,
+    expression,
   };
 }

@@ -154,6 +154,25 @@ describe('tooltip', () => {
     assert.equal(tooltipAt(b, data, at(2)), 'defrost');
   });
 
+  it('gives titles, tooltip lines and values fmt with date helpers', () => {
+    const data = { e: [0, 1].map((m) => ({ t: new Date(2026, 10 + m, 1), month: PL.month(new Date(2026, 10 + m, 1)), v: 10 + m })) };
+    const config: CardConfig = {
+      data: { e: { statistics: 'sensor.e', period: 'month' } },
+      marks: [
+        { barY: { x: 'month', y: 'v', tooltip: "= fmt.date(d.t, 'MMMM yyyy') + ': ' + fmt(d.v, 0) + ' kWh'" } },
+        { ruleY: { values: "= [fmt.date(range.now, 'yyyy') === '2026' ? 50 : 0]" } },
+      ],
+      tooltip: { title: "= 'od ' + fmt.date(points[0].datum.t, 'd MMMM') + ', ' + fmt.month(points[0].datum.t) + ', ' + fmt.day(points[0].datum.t) + ' ' + fmt.time(points[0].datum.t)" },
+    };
+    const range = { start: new Date(2026, 10, 1).getTime(), end: new Date(2027, 0, 1).getTime(), now: NOW };
+    const spec = builder(config, data, range).spec();
+    const scene = tc.createChartScene(tc.defineChart(spec), { width: 600, height: 220 });
+    const bar = scene.points.find((p) => p.markId === 'm0');
+    assert.ok(bar);
+    assert.equal(tooltipOf(spec)([bar]), 'od 1 listopada, lis 2026, 1.11 00:00\nlistopad 2026: 10 kWh');
+    assert.equal(domainOf(scene, 'y').at(-1), 50, 'values: fmt.date over range.now');
+  });
+
   it('labels facet points with their series', () => {
     const data = { rooms: [...series([20, 21], { series: 'A' }), ...series([22, 23], { series: 'B' })] };
     const config: CardConfig = { data: { rooms: { history: ['a', 'b'] } }, facet: { by: 'series' }, marks: [{ lineY: { x: 't', y: 'v', unit: '°C' } }] };

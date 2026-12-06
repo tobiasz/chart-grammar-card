@@ -3,8 +3,23 @@
 // functions with fixed parameters.
 // The code runs in the browser of everyone who opens the dashboard (see README, "Security").
 
-/** The number formatter expressions get as `fmt(v, decimals)`. */
+/** A number formatter: `fmt(v, decimals)`, at most `decimals` decimals in the user's number format. */
 export type NumberFormat = (value: unknown, precision?: unknown) => string;
+
+/**
+ * `fmt` in chart expressions: the number formatter, with date helpers in the user's language. A date is a Date, a
+ * time in ms or a time text as in data (ISO 8601, a date, a local time); anything else gives "–".
+ */
+export interface ExpressionFormat extends NumberFormat {
+  /** A time pattern (yyyy, yy, MMMM, MMM, MM, ddd, dd, d, HH, mm), or the localized date without one. */
+  date(d: unknown, pattern?: string): string;
+  /** The time of day, as tooltip headings show it ("14:00", "2:00 PM"). */
+  time(d: unknown): string;
+  /** The derived `day` label ("6.12", "12/6"). */
+  day(d: unknown): string;
+  /** The derived `month` label ("gru 2026", "Dec 2026"). */
+  month(d: unknown): string;
+}
 
 /** True for text starting with "=" (after spaces): an expression where a field name or a pattern is also allowed. */
 export function isExpression(value: unknown): value is string {
@@ -67,13 +82,13 @@ export function compileHeaderTransform(text: unknown): (v: number, hass: unknown
 
 /**
  * Chart expressions (channels, formats, domain ends, `values`, tooltip lines and title, facet labels): `params`
- * and then `fmt`, the number formatter.
+ * and then `fmt`, the number formatter with its date helpers.
  */
 export function compileChartExpression<Args extends unknown[]>(
   text: unknown,
   params: readonly string[],
-): (...args: [...Args, NumberFormat]) => unknown {
-  return compileExpression<[...Args, NumberFormat]>(text, [...params, 'fmt']);
+): (...args: [...Args, ExpressionFormat]) => unknown {
+  return compileExpression<[...Args, ExpressionFormat]>(text, [...params, 'fmt']);
 }
 
 /** A function body (the `definition` escape hatch) with `names` destructured from its one argument. */
