@@ -1,10 +1,15 @@
-// The Home Assistant card element: lifecycle only. Data comes from loadDatasets over Home Assistant, the chart from
-// ChartBuilder; the header, styles and theme live next to this file.
+// The Home Assistant card element: lifecycle only. Data comes from fetchRecorded and buildDatasets over Home
+// Assistant, the chart from ChartBuilder; the header, styles and theme live next to this file.
 //
 // - setConfig rebuilds the DOM (destroying the previous chart host), compiles the header and fetches data.
 // - Data is fetched on the first hass, on every setConfig, on the refresh timer, when the websocket connection
 //   comes back and on reattachment when the data is older than the refresh interval. One fetch runs at a time:
 //   a request made while a fetch runs makes that fetch's result stale, and the fetch runs again afterwards.
+// - Lists and forecasts change without a fetch. The recorder's answers of the last fetch are kept, so the rows
+//   are rebuilt from them, without a query: at once on every forecast, and when an entity of a `list:` dataset
+//   changes in hass.states, at most once per LIST_REBUILD_INTERVAL (changes in between are coalesced).
+// - Forecast subscriptions (one per entity and type) run while the element is attached and the connection is up:
+//   they follow setConfig, end on detach and start again on reattachment and when the connection comes back.
 // - The chart host (mountChart: document listeners, a ResizeObserver) and the timer live only while the element
 //   is attached; the fetched rows are kept, so reattaching mounts the chart again without a fetch.
 // - A failed refresh keeps the last chart and shows a small badge; the full error view is for "no chart yet".
@@ -12,12 +17,14 @@
 // Members starting with "_" are internal; the lifecycle tests read some of them.
 
 import { type ChartHost, mountChart } from '@tanstack/charts';
-import { loadDatasets } from '../application/load-datasets.ts';
+import { ForecastFeed } from '../application/forecasts.ts';
+import { buildDatasets, fetchRecorded, type Recorded } from '../application/load-datasets.ts';
 import { createFormatter } from '../adapters/format.ts';
-import { type Hass, homeAssistantEntities, homeAssistantHistory } from '../adapters/home-assistant.ts';
+import { type Hass, homeAssistantEntities, homeAssistantForecasts, homeAssistantHistory } from '../adapters/home-assistant.ts';
 import { ChartBuilder } from '../adapters/tanstack/chart-builder.ts';
 import { tanstackTransforms } from '../adapters/tanstack/transforms.ts';
-import { type CardConfig, parseCardConfig } from '../domain/config.ts';
+import { type CardConfig, type ForecastKey, forecastKeys, listEntities, parseCardConfig } from '../domain/config.ts';
+import { ownValue } from '../domain/objects.ts';
 import type { Datasets } from '../domain/rows.ts';
 import { type ChartWindow, chartWindow, parseDuration } from '../domain/time.ts';
 import { CARD_TAG, CSS_PREFIX } from '../names.ts';
@@ -30,6 +37,8 @@ const DEFAULT_REFRESH = 5 * 6e4;
 // `refresh: 0s` must not turn into setInterval(…, 0) against Home Assistant.
 const MIN_REFRESH = 10e3;
 const DEFAULT_HEIGHT = 180;
+// Rebuilds after a list entity changed: at most one per 30 s (a sensor may update its attributes often).
+const LIST_REBUILD_INTERVAL = 30e3;
 
 export class ChartGrammarCard extends HTMLElement {
   /** Custom marks by name, read on every draw (index.ts points it at window.chartGrammarCard.marks). */
@@ -38,11 +47,21 @@ export class ChartGrammarCard extends HTMLElement {
   _config: CardConfig | null = null;
   _hass: Hass | null = null;
   _header: Header | null = null;
-  /** Rows of the last successful fetch, and its window. */
+  /** Rows of the last successful fetch (or rebuild), and its window. */
   _data: Datasets | null = null;
   _range: ChartWindow | null = null;
+  /** The recorder's answers of the last successful fetch, which rebuilds start from. */
+  _recorded: Recorded | null = null;
   _fetchedAt = 0;
   _fetchError: unknown = null;
+  /** The failure of a forecast subscription, shown until the next one arrives. */
+  _forecastError: unknown = null;
+  readonly _forecasts = new ForecastFeed(() => this._forecastArrived(), (e, key) => this._forecastFailed(e, key));
+  /** Entities of `list:` datasets: a change of one rebuilds the rows. */
+  _listEntities: readonly string[] = [];
+  _rebuildTimer: ReturnType<typeof setTimeout> | null = null;
+  /** When rows were last built (fetch or rebuild). */
+  _builtAt = 0;
   /** Data requests so far; a fetch whose number is not the latest is stale. */
   _request = 0;
   /** The running fetch loop, until the latest request is served. */
@@ -66,10 +85,14 @@ export class ChartGrammarCard extends HTMLElement {
     // Rows of the previous config may not fit this one (other dataset names): never draw them again.
     this._data = null;
     this._range = null;
+    this._recorded = null;
     this._fetchedAt = 0;
     this._fetchError = null;
+    this._forecastError = null;
+    this._listEntities = listEntities(config.data);
     this._build(config);
     this._header?.render(this._hass);
+    this._syncForecasts();
     void this._refresh();
   }
 
@@ -77,8 +100,11 @@ export class ChartGrammarCard extends HTMLElement {
     const previous = this._hass;
     this._hass = hass;
     if (!this._config) return;
-    if (!previous) void this._refresh();
-    else if (previous.connected === false && hass.connected !== false) this._reconnected();
+    if (!previous) {
+      this._syncForecasts();
+      void this._refresh();
+    } else if (previous.connected === false && hass.connected !== false) this._reconnected();
+    else if (this._listEntities.some((e) => ownValue(previous.states, e) !== ownValue(hass.states, e))) this._scheduleRebuild();
     this._header?.render(hass);
     // Theme switch (or dark mode): colors come from CSS variables, so draw again. Checked when the frame runs:
     // a setConfig in between drops the chart and its rows, and the next fetch draws with the new theme anyway.
@@ -102,6 +128,7 @@ export class ChartGrammarCard extends HTMLElement {
   connectedCallback(): void {
     this._attached = true;
     this._startTimer();
+    this._syncForecasts();
     if (!this._config || !this._hass) return;
     if (!this._host && this._data) this._render();
     // A running fetch draws when it settles; otherwise fetch when the kept rows are older than the interval.
@@ -111,6 +138,7 @@ export class ChartGrammarCard extends HTMLElement {
   disconnectedCallback(): void {
     this._attached = false;
     this._stopTimer();
+    this._forecasts.close();
     this._destroyHost();
   }
 
@@ -142,10 +170,65 @@ export class ChartGrammarCard extends HTMLElement {
     this._timer = null;
   }
 
-  // The websocket is back (Home Assistant restart, network): the data may have gaps or a failed refresh.
+  // The websocket is back (Home Assistant restart, network): the data may have gaps or a failed refresh, and the
+  // forecast subscriptions ended with the old connection.
   _reconnected(): void {
+    this._forecasts.close();
+    this._syncForecasts();
     if (this._attached) void this._refresh();
     else this._fetchedAt = 0;
+  }
+
+  // One subscription per forecast the config needs, while attached and connected.
+  _syncForecasts(): void {
+    const hass = this._hass;
+    if (!this._attached || !this._config || !hass || hass.connected === false) return;
+    this._forecasts.sync(homeAssistantForecasts(hass), forecastKeys(this._config.data));
+  }
+
+  _forecastArrived(): void {
+    this._forecastError = null;
+    this._rebuild();
+  }
+
+  _forecastFailed(e: unknown, { entity, type }: ForecastKey): void {
+    this._forecastError = new Error(`${entity}, ${type} forecast: ${errorText(e)}`);
+    this._showError(this._forecastError);
+  }
+
+  // A list entity changed: rebuild from the kept answers, at once unless the last build is less than
+  // LIST_REBUILD_INTERVAL ago; later changes until then join the pending rebuild.
+  _scheduleRebuild(): void {
+    if (this._rebuildTimer !== null) return;
+    const wait = Math.max(0, this._builtAt + LIST_REBUILD_INTERVAL - Date.now());
+    this._rebuildTimer = setTimeout(() => {
+      this._rebuildTimer = null;
+      this._rebuild();
+    }, wait);
+  }
+
+  // Rows again from the last fetch's answers and the current lists and forecasts, without a query. Not while a
+  // fetch runs: it builds from them when it settles.
+  _rebuild(): void {
+    const config = this._config;
+    const recorded = this._recorded;
+    if (this._loading || !config || !recorded) return;
+    try {
+      this._data = this._buildData(config, recorded);
+      this._render();
+    } catch (e) {
+      this._showError(e);
+    }
+  }
+
+  _buildData(config: CardConfig, recorded: Recorded): Datasets {
+    this._builtAt = Date.now();
+    return buildDatasets(config.data, recorded, {
+      entities: homeAssistantEntities(this._hass),
+      labels: createFormatter(this._hass?.locale),
+      transforms: tanstackTransforms,
+      forecasts: this._forecasts.latest,
+    });
   }
 
   _destroyHost(): void {
@@ -203,13 +286,11 @@ export class ChartGrammarCard extends HTMLElement {
     if (!config || !hass) return;
     try {
       const range = chartWindow(config);
-      const data = await loadDatasets(config.data, range, {
-        source: homeAssistantHistory(hass),
-        entities: homeAssistantEntities(hass),
-        labels: createFormatter(hass.locale),
-        transforms: tanstackTransforms,
-      });
+      const recorded = await fetchRecorded(config.data, range, homeAssistantHistory(hass));
       if (id !== this._request) return; // superseded (setConfig, reconnect): _fetchLatest runs again
+      // Built now, with the lists and forecasts as they are after the query.
+      const data = this._buildData(config, recorded);
+      this._recorded = recorded;
       this._range = range;
       this._data = data;
       this._fetchedAt = Date.now();
@@ -250,7 +331,7 @@ export class ChartGrammarCard extends HTMLElement {
         box.replaceChildren();
         this._host = mountChart(box, options);
       }
-      this._setBadge(this._fetchError);
+      this._setBadge(this._fetchError ?? this._forecastError);
     } catch (e) {
       this._showError(e);
     }

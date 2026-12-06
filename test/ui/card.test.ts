@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
-import type { Hass, HassEntity } from '../../src/adapters/home-assistant.ts';
+import type { Hass, HassConnection, HassEntity } from '../../src/adapters/home-assistant.ts';
 import type { CardConfig } from '../../src/domain/config.ts';
 import type { ChartGrammarCard } from '../../src/ui/card.ts';
 import { type Element, runFrames, type ShadowRoot, stats } from '../fixtures/dom.ts';
@@ -36,6 +36,19 @@ Object.assign(globalThis, {
   },
   clearInterval: (id: unknown) => intervals.delete(id),
 });
+// Timeouts of a second or more are held for the test to fire (the card's list rebuild); shorter ones run.
+const realSetTimeout = globalThis.setTimeout;
+const timeouts: { fn: () => void; ms: number }[] = [];
+Object.assign(globalThis, {
+  setTimeout: (fn: () => void, ms = 0) => {
+    if (ms < 1000) return realSetTimeout(fn, ms);
+    timeouts.push({ fn, ms });
+    return { held: timeouts.length };
+  },
+});
+const fireTimeouts = (): void => {
+  for (const t of timeouts.splice(0)) t.fn();
+};
 const timerOf = (card: ChartGrammarCard): { fn: () => void; ms: number } | undefined => intervals.get(card._timer);
 const tick = (card: ChartGrammarCard): void => {
   const timer = timerOf(card);
@@ -57,15 +70,46 @@ interface TestHass extends Hass {
   connected: boolean;
   requests: Message[];
   waiting: { release(): void; fail(e: unknown): void }[];
+  connection: HassConnection;
+}
+
+/** A forecast subscription of the fake connection. */
+interface Subscription {
+  message: Message;
+  /** Sends an event, also after the card unsubscribed (a late event). */
+  send(forecast: unknown): void;
+  unsubscribed: number;
+}
+
+/** A connection that accepts weather/subscribe_forecast at once (or rejects it with `reject`) and records it. */
+function forecastConnection(reject?: (message: Message) => unknown): HassConnection & { subscriptions: Subscription[]; active(): Subscription[] } {
+  const subscriptions: Subscription[] = [];
+  return {
+    subscriptions,
+    active: () => subscriptions.filter((s) => !s.unsubscribed),
+    subscribeMessage(callback, message) {
+      const error = reject?.(message);
+      if (error) return Promise.reject(error);
+      const s: Subscription = { message, send: (forecast) => callback({ type: message['forecast_type'], forecast }), unsubscribed: 0 };
+      subscriptions.push(s);
+      return Promise.resolve(() => {
+        s.unsubscribed += 1;
+      });
+    },
+  };
 }
 
 /**
  * Fake hass that counts websocket requests; `gated`: each answer waits for `hass.waiting[i].release()`.
  * Updates in a test copy it ({...hass, connected: false}), as Home Assistant replaces the object.
  */
-function makeHass({ gated = false, states }: { gated?: boolean; states?: Record<string, HassEntity> } = {}): TestHass {
+function makeHass({ gated = false, states, connection = forecastConnection() }: {
+  gated?: boolean;
+  states?: Record<string, HassEntity>;
+  connection?: HassConnection;
+} = {}): TestHass {
   const fake = createFakeHass();
-  const hass: TestHass = { ...fake, connected: true, requests: [], waiting: [] };
+  const hass: TestHass = { ...fake, connected: true, requests: [], waiting: [], connection };
   if (states) hass.states = states;
   hass.callWS = (msg) => {
     hass.requests.push(msg);
@@ -109,6 +153,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const c of cards.splice(0)) c.disconnectedCallback();
   intervals.clear();
+  timeouts.length = 0;
   mock.restoreAll();
   assert.equal(hosts.filter((h) => !h.destroyed).length, 0, 'every host destroyed on disconnect');
   assert.equal(hosts.reduce((n, h) => n + h.lateUpdates, 0), 0, 'no update after destroy');
@@ -343,5 +388,169 @@ describe('card: header', () => {
     assert.equal(c.style.getPropertyValue(`${CSS_PREFIX}-icon-color`), '#fbbf24');
     c.setConfig({ ...A, icon: 'mdi:fire' });
     assert.equal(c.style.getPropertyValue(`${CSS_PREFIX}-icon-color`), '');
+  });
+});
+
+describe('card: forecasts', () => {
+  const HOURLY = [0, 1, 2].map((h) => ({ datetime: new Date(Date.now() + h * 36e5).toISOString(), temperature: 4 - h, condition: 'rainy' }));
+  const DAILY = [0, 1].map((d) => ({ datetime: new Date(Date.now() + d * 864e5).toISOString(), temperature: 6, templow: 1 }));
+  const F: CardConfig = {
+    span: { length: '48h', start: 'day' },
+    data: {
+      sky: { forecast: 'weather.home' },
+      temp: { forecast: 'weather.home', type: 'hourly', fields: { v: 'temperature' } },
+      days: { forecast: 'weather.home', type: 'daily' },
+    },
+    marks: [{ lineY: { data: 'temp', x: 't', y: 'v' } }],
+  };
+  const types = (subscriptions: readonly Subscription[]): unknown[] => subscriptions.map((s) => s.message['forecast_type']);
+
+  it('keeps one subscription per entity and type while attached, and draws every forecast without a query', async () => {
+    const hass = makeHass();
+    const c = card(F, { hass });
+    await settled(c);
+    const connection = hass.connection as ReturnType<typeof forecastConnection>;
+    assert.deepEqual(connection.subscriptions.map((s) => s.message), [
+      { type: 'weather/subscribe_forecast', entity_id: 'weather.home', forecast_type: 'hourly' },
+      { type: 'weather/subscribe_forecast', entity_id: 'weather.home', forecast_type: 'daily' },
+    ]);
+    assert.equal(hass.requests.length, 0, 'forecasts need no history query');
+    assert.deepEqual(c._data?.['temp'], [], 'nothing before the first forecast');
+    connection.subscriptions[0]?.send(HOURLY);
+    assert.deepEqual(c._data?.['temp']?.map((r) => r['v']), [4, 3, 2]);
+    assert.deepEqual(c._data?.['sky']?.map((r) => r['condition']), ['rainy', 'rainy', 'rainy']);
+    connection.subscriptions[1]?.send(DAILY);
+    assert.equal(c._data?.['days']?.length, 2);
+    assert.equal(hosts.length, 1);
+    assert.equal(hosts[0]?.updates, 2, 'drawn again on every forecast');
+    assert.equal(hass.requests.length, 0);
+  });
+
+  it('ends the subscriptions on detach, ignores their late events, and subscribes again on reattach', async () => {
+    const hass = makeHass();
+    const c = card(F, { hass });
+    await settled(c);
+    const connection = hass.connection as ReturnType<typeof forecastConnection>;
+    connection.subscriptions[0]?.send(HOURLY);
+    const data = c._data;
+    c.disconnectedCallback();
+    assert.deepEqual(connection.subscriptions.map((s) => s.unsubscribed), [1, 1]);
+    connection.subscriptions[0]?.send(HOURLY.slice(0, 1));
+    connection.subscriptions[1]?.send(DAILY);
+    assert.equal(c._data, data, 'no rebuild after unsubscribing');
+    c.connectedCallback();
+    assert.deepEqual(types(connection.active()), ['hourly', 'daily']);
+    assert.equal(connection.subscriptions.length, 4);
+    connection.subscriptions[2]?.send(HOURLY.slice(0, 1));
+    assert.deepEqual(c._data?.['temp']?.map((r) => r['v']), [4]);
+  });
+
+  it('subscribes again when the connection comes back, without leaking the old subscriptions', async () => {
+    const hass = makeHass();
+    const c = card(F, { hass });
+    await settled(c);
+    const connection = hass.connection as ReturnType<typeof forecastConnection>;
+    c.hass = { ...hass, connected: false };
+    assert.equal(connection.active().length, 2, 'nothing to do while the connection is down');
+    c.hass = { ...hass, connected: true };
+    assert.deepEqual(connection.subscriptions.map((s) => s.unsubscribed), [1, 1, 0, 0]);
+    assert.deepEqual(types(connection.active()), ['hourly', 'daily']);
+    c.hass = { ...hass, connected: true };
+    assert.equal(connection.subscriptions.length, 4, 'a hass update alone does not resubscribe');
+    await settled(c);
+  });
+
+  it('follows setConfig: ends subscriptions no longer needed, keeps the others', async () => {
+    const hass = makeHass();
+    const c = card(F, { hass });
+    await settled(c);
+    const connection = hass.connection as ReturnType<typeof forecastConnection>;
+    connection.subscriptions[1]?.send(DAILY);
+    c.setConfig({ ...F, data: { days: { forecast: 'weather.home', type: 'daily' } }, marks: [{ dot: { data: 'days', x: 't', y: 'temperature' } }] });
+    await settled(c);
+    assert.deepEqual(connection.subscriptions.map((s) => s.unsubscribed), [1, 0]);
+    assert.equal(connection.subscriptions.length, 2, 'the daily subscription is kept');
+    assert.equal(c._data?.['days']?.length, 2, 'with its latest forecast');
+    c.setConfig(A);
+    assert.equal(connection.active().length, 0);
+  });
+
+  it('shows a failed subscription in the chart area, and as a badge once a chart is drawn', async () => {
+    const reject = (m: Message): unknown => (m['forecast_type'] === 'daily' ? { code: 'not_supported', message: 'daily forecasts are not supported' } : null);
+    const hass = makeHass({ connection: forecastConnection(reject) });
+    const c = card(F, { hass });
+    await settled(c);
+    await flush();
+    assert.equal(hosts.length, 1, 'the rows without the daily forecast are drawn');
+    assert.equal($(c, '.badge').hidden, false);
+    assert.equal($(c, '.badge').textContent, '⚠ weather.home, daily forecast: daily forecasts are not supported');
+    const lone = card({ ...F, data: { days: { forecast: 'weather.home', type: 'daily' } }, marks: [{ dot: { data: 'days', x: 't', y: 'temperature' } }] }, { hass: makeHass({ connection: forecastConnection(reject) }), attach: false });
+    await settled(lone);
+    lone.connectedCallback();
+    await flush();
+    assert.match($(lone, '.badge').textContent, /daily forecasts are not supported/);
+  });
+});
+
+describe('card: list datasets', () => {
+  const H = 36e5;
+  const hourStart = (k: number): number => Math.floor(Date.now() / H) * H + k * H;
+  const prices = (values: readonly number[]): { start: string; value: number }[] => values.map((value, k) => ({ start: new Date(hourStart(k)).toISOString(), value }));
+  const priceEntity = (values: readonly number[]): HassEntity => ({ state: String(values[0]), attributes: { friendly_name: 'Price', raw_today: prices(values) } });
+  const L: CardConfig = {
+    span: { length: '48h', start: 'day' },
+    data: {
+      p: { list: 'sensor.price', attribute: 'raw_today', fields: { t: 'start', v: 'value' } },
+      h: { history: 'sensor.living_room_temperature' },
+    },
+    marks: [{ lineY: { data: 'p', x: 't', y: 'v' } }],
+  };
+  const values = (c: ChartGrammarCard): unknown[] => (c._data?.['p'] ?? []).map((r) => r['v']);
+
+  it('rebuilds from the kept answers when a list entity changes: no query, at most once per 30 s', async () => {
+    const hass = makeHass();
+    const states = { ...hass.states, 'sensor.price': priceEntity([1, 2]) };
+    const c = card(L, { hass: { ...hass, states } });
+    await settled(c);
+    assert.deepEqual(values(c), [1, 2]);
+    assert.equal(hass.requests.length, 1);
+    // Right after a build: the rebuild waits until 30 s after it, and takes every change until then.
+    c.hass = { ...hass, states: { ...states, 'sensor.price': priceEntity([1, 2, 3]) } };
+    c.hass = { ...hass, states: { ...states, 'sensor.price': priceEntity([1, 2, 3, 4]) } };
+    c.hass = { ...hass, states: { ...states, 'sensor.price': priceEntity([1, 2, 3, 4]), 'sensor.other': { state: '1' } } };
+    await flush();
+    assert.deepEqual(values(c), [1, 2]);
+    assert.equal(timeouts.length, 1, 'one pending rebuild');
+    assert.ok(Math.abs((timeouts[0]?.ms ?? 0) - 30e3) < 1000);
+    fireTimeouts();
+    assert.deepEqual(values(c), [1, 2, 3, 4]);
+    assert.equal(hosts[0]?.updates, 1);
+    // 30 s after the last build: at once.
+    const now = Date.now();
+    mock.method(Date, 'now', () => now + 31e3);
+    const latest = { ...states, 'sensor.price': priceEntity([5]) };
+    c.hass = { ...hass, states: latest };
+    await flush();
+    assert.deepEqual(values(c), [5]);
+    assert.equal(hosts[0]?.updates, 2);
+    // Other entities changing (the header, history datasets) do not rebuild.
+    c.hass = { ...hass, states: { ...latest, 'sensor.living_room_temperature': { state: '30' } } };
+    await flush();
+    assert.equal(timeouts.length, 0);
+    assert.equal(hosts[0]?.updates, 2);
+    assert.equal(hass.requests.length, 1, 'no history query for list changes');
+  });
+
+  it('a list change during a fetch is built by that fetch', async () => {
+    const hass = makeHass({ gated: true });
+    const states = { ...hass.states, 'sensor.price': priceEntity([1]) };
+    const c = card(L, { hass: { ...hass, states } });
+    await until(() => hass.waiting.length === 1);
+    c.hass = { ...hass, states: { ...states, 'sensor.price': priceEntity([7, 8]) } };
+    await flush();
+    assert.equal(c._data, null, 'no rebuild without answers');
+    waiting(hass, 0).release();
+    await settled(c);
+    assert.deepEqual(values(c), [7, 8]);
   });
 });
