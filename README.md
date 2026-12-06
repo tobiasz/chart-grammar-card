@@ -8,7 +8,7 @@ you can write in JS.
 
 ![Four example cards in a dark theme: humidity with humidifier bands and a comfort zone, solar versus house power, today versus yesterday, grid energy bought and sold](https://raw.githubusercontent.com/tobiasz/chart-grammar-card/main/docs/images/overview-dark.png)
 
-Status: early (0.3.0). Built on TanStack Charts 1.x (stable API). Not affiliated with TanStack.
+Status: early (0.3.x). Built on TanStack Charts 1.x (stable API). Not affiliated with TanStack.
 
 Coming from apexcharts-card? [MIGRATION.md](MIGRATION.md) is a guide written for an AI agent that rewrites your cards
 (option mapping tables, what is not supported yet, a worked example).
