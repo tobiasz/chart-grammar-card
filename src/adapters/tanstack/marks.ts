@@ -5,7 +5,7 @@
 // (highlight.ts) depends on the series of all of them.
 
 import * as tc from '@tanstack/charts';
-import type { AreaXCurve, ChartCurve, ChartGradient, GroupOptions, StackOptions } from '@tanstack/charts';
+import type { AreaXCurve, ChartCurve, ChartGradient, ChartKey, GroupOptions, StackOptions } from '@tanstack/charts';
 import { d3AreaXCurve } from '@tanstack/charts/d3/area-x';
 import { d3Curve } from '@tanstack/charts/d3/shape';
 import { decorative } from '@tanstack/charts/mark/decorative';
@@ -60,7 +60,10 @@ export interface MarkDescription {
   seriesName: SeriesNamer | null;
   /** Its rows have more than one `series`. */
   several: boolean;
+  /** The rows it draws: without those of series hidden from the legend. */
   rows: readonly unknown[];
+  /** Every row, hidden series too. */
+  allRows: readonly unknown[];
   x: ((d: unknown) => unknown) | null;
   y: ((d: unknown) => unknown) | null;
   z: ((d: unknown) => unknown) | null;
@@ -76,6 +79,8 @@ export interface Layers {
   order: string[];
   /** How the marks highlight their series on focus, or null. */
   highlight: HighlightPlan | null;
+  /** The values of the color scale over every row (hidden series too), in TanStack's order: marks, then rows. */
+  colorValues: ChartKey[];
 }
 
 /** How the layers decide on highlighting. */
@@ -106,6 +111,7 @@ export function buildLayers(ctx: CardContext, data: Datasets, { focus, highlight
   const entries = ctx.config.marks || [];
   const layers: Layers = {
     marks: [], gradients: [], full: { x: false, y: false }, descriptions: dictionary(), order: [], highlight: null,
+    colorValues: [],
   };
   const autoName = seriesNamers(ctx, entries, data);
   const prepared: Prepared[] = [];
@@ -113,6 +119,7 @@ export function buildLayers(ctx: CardContext, data: Datasets, { focus, highlight
     const [name, raw] = markEntry(e) ?? [];
     if (name) prepared.push(prepareMark(ctx, data, layers, autoName, { name, raw: raw || {}, index }));
   });
+  layers.colorValues = colorDomain(prepared);
   if (highlight !== undefined) layers.highlight = highlight;
   else {
     const marks = prepared.flatMap((p) => p.series ?? []);
@@ -137,6 +144,9 @@ interface Prepared {
   custom: CustomMark | undefined;
   /** What highlighting reads; null for marks that never dim. */
   series: HighlightMark | null;
+  /** Its value on the color scale (its `color`, else its `z`), and every row: the color domain. */
+  colorKey: ((d: unknown) => unknown) | null;
+  allRows: readonly unknown[];
 }
 
 function prepareMark(ctx: CardContext, data: Datasets, layers: Layers, autoName: (id: string) => SeriesNamer | null, entry: Entry): Prepared {
@@ -144,11 +154,13 @@ function prepareMark(ctx: CardContext, data: Datasets, layers: Layers, autoName:
   const o: MarkOptionsConfig = { ...raw };
   const id = o.id || `m${index}`;
   o.id = id;
-  if (isDatalessMarkName(name)) return { name, o, options: markOptions(ctx, o), rows: null, custom: undefined, series: null };
+  if (isDatalessMarkName(name)) {
+    return { name, o, options: markOptions(ctx, o), rows: null, custom: undefined, series: null, colorKey: null, allRows: [] };
+  }
   const registered = ownValue(ctx.customMarks, name);
   const custom = typeof registered === 'function' ? (registered as CustomMark) : undefined;
   if (!custom && !isMarkName(name)) throw unknownMark(name);
-  const rows = markRows(ctx, o, data);
+  const allRows = markRows(ctx, o, data);
   const key = markDatasetKey(ctx, o);
   const meta = key ? datasetMeta(ctx, key) : emptyMeta();
 
@@ -161,17 +173,37 @@ function prepareMark(ctx: CardContext, data: Datasets, layers: Layers, autoName:
   }
   const curve = o.curve === undefined ? undefined : curveOption(name, o.curve, Boolean(custom));
   const seriesName = applySeries(o, name, autoName(id));
+  // The series as the color scale (and its legend) sees it; the rows of hidden series are left out of everything.
+  const colorKey = rowAccessor(ctx, o.color !== undefined ? o.color : o.z);
+  const hidden = ctx.view.hidden;
+  const rows = colorKey && hidden?.size ? allRows.filter((d) => !hidden.has(String(colorKey(d)))) : allRows;
   if (o.gradient && (name === 'areaY' || name === 'areaX')) {
     layers.gradients.push(applyGradient(o, name, o.gradient, id, ctx.theme.palette[index % ctx.theme.palette.length]));
   }
-  const desc = describe(ctx, entry, o, { rows, meta, seriesName });
+  const desc = describe(ctx, entry, o, { rows, allRows, meta, seriesName });
   layers.descriptions[id] = desc;
   if (!layers.order.includes(id)) layers.order.push(id);
   // Bands across the plot (`full`) and custom marks never dim.
   const series: HighlightMark | null = custom || full || !STATE_MARKS.includes(name)
     ? null
     : { name, rows, z: desc.z, color: rowAccessor(ctx, o.color), decorative: Boolean(o.decorative), dataset: key };
-  return { name, o, options: markOptions(ctx, o, curve), rows, custom, series };
+  return { name, o, options: markOptions(ctx, o, curve), rows, custom, series, colorKey, allRows };
+}
+
+const isColorKey = (v: unknown): v is ChartKey => (typeof v === 'string' && v !== '') || (typeof v === 'number' && Number.isFinite(v));
+
+// Every value of the marks' color channels in first-seen order (marks in config order, then their rows), as TanStack
+// collects the categorical domain; with hidden series too, so a legend keeps them in their place.
+function colorDomain(prepared: readonly Prepared[]): ChartKey[] {
+  const seen = new Set<ChartKey>();
+  for (const p of prepared) {
+    if (!p.colorKey || p.custom) continue;
+    for (const d of p.allRows) {
+      const v = d == null ? undefined : p.colorKey(d);
+      if (isColorKey(v)) seen.add(v);
+    }
+  }
+  return [...seen];
 }
 
 function createMark(ctx: CardContext, p: Prepared, highlight: HighlightPlan | null): AnyMark {
@@ -208,12 +240,12 @@ function describe(
   ctx: CardContext,
   { name, raw }: Entry,
   o: MarkOptionsConfig,
-  { rows, meta, seriesName }: Pick<MarkDescription, 'rows' | 'meta' | 'seriesName'>,
+  { rows, allRows, meta, seriesName }: Pick<MarkDescription, 'rows' | 'allRows' | 'meta' | 'seriesName'>,
 ): MarkDescription {
   return {
     name, o: raw, meta, label: o.label, unit: o.unit, precision: o.precision, tip: o.tooltip, seriesName,
-    several: distinctSeries(rows).length > 1,
-    rows, x: rowAccessor(ctx, o.x), y: rowAccessor(ctx, o.y), z: o.z === undefined ? null : rowAccessor(ctx, o.z),
+    several: distinctSeries(allRows).length > 1,
+    rows, allRows, x: rowAccessor(ctx, o.x), y: rowAccessor(ctx, o.y), z: o.z === undefined ? null : rowAccessor(ctx, o.z),
   };
 }
 

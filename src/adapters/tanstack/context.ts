@@ -2,13 +2,14 @@
 // to expressions and custom marks. Also the two ways YAML text becomes behaviour here: "= …" channels and formats.
 
 import type * as tc from '@tanstack/charts';
-import type { ChartTheme, ChartValue, StaticChartDefinition } from '@tanstack/charts';
+import type { ChartCursorBinding, ChartKey, ChartTheme, ChartValue, StaticChartDefinition } from '@tanstack/charts';
 import type { LinearScale } from '@tanstack/charts/scales/linear';
 import type { EntityInfo } from '../../application/ports.ts';
 import type { CardConfig, FormatConfig } from '../../domain/config.ts';
 import { compileChartExpression, type ExpressionFormat, isExpression } from '../../domain/expression.ts';
 import type { Datasets } from '../../domain/rows.ts';
 import type { ChartWindow } from '../../domain/time.ts';
+import type { ZoomWindow } from '../../domain/zoom.ts';
 import type { Formatter } from '../format.ts';
 import type { Helpers } from './helpers.ts';
 import type { TimeScaleFactory } from './local-time-scale.ts';
@@ -38,6 +39,21 @@ export type CardDefinition = StaticChartDefinition<unknown, ChartValue, ChartVal
 /** The theme the card builds with (a facet cell may not set a focus ring, so the card never does). */
 export type CardTheme = Omit<ChartTheme, 'focusRing'>;
 
+/**
+ * What the card on screen adds to a build: the state of its interactions (zoom, hidden series) and its sync cursor.
+ * Without a card (tests, examples), everything is as configured.
+ */
+export interface ChartView {
+  /** The zoom window of the x axis, null for the whole window; undefined: `scales.x.viewport` as written. */
+  readonly zoom?: ZoomWindow | null;
+  /** Series hidden from the legend, by their legend value as text. */
+  readonly hidden?: ReadonlySet<string>;
+  /** A legend item was pressed: its series is to be shown (`visible`) or hidden. */
+  readonly onLegendToggle?: (value: ChartKey, visible: boolean) => void;
+  /** The cursor of the card's sync group (`interactions.sync`). */
+  readonly cursor?: ChartCursorBinding | null;
+}
+
 export interface CardContext {
   readonly config: CardConfig;
   /** The card's rows per dataset (a facet cell builds its marks from its own copy). */
@@ -58,6 +74,8 @@ export interface CardContext {
   readonly customMarks: Readonly<Record<string, unknown>>;
   /** Windows over two days show dates in ticks and tooltip headings. */
   readonly longWindow: boolean;
+  /** The card's interactions on screen. */
+  readonly view: ChartView;
 }
 
 /** A channel accessor as TanStack calls it, and the card too (without a context). */

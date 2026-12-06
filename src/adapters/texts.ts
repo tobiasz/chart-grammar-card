@@ -54,6 +54,16 @@ export interface Texts {
   shown: (shown: string, total: string) => string;
   /** The only row of a table without data. */
   empty: string;
+
+  // --- Interactions ---
+  /** The button in the corner that shows the whole window again while the chart is zoomed (its name and tooltip). */
+  resetZoom: string;
+  /** After the description of a zoomable chart: the keys that zoom and pan. */
+  zoomKeys: string;
+  /** The accessible name of the legend's buttons, which hide and show their series. */
+  legend: string;
+  /** Announced when every series of the legend is hidden. */
+  noSeries: string;
 }
 
 const en: Texts = {
@@ -87,6 +97,10 @@ const en: Texts = {
   value: 'Value',
   shown: (shown, total) => `last ${shown} of ${total} rows`,
   empty: 'No data',
+  resetZoom: 'Reset zoom',
+  zoomKeys: 'Plus and minus zoom in and out, Shift and the arrow keys pan.',
+  legend: 'Show or hide series',
+  noSeries: 'No series shown',
 };
 
 // "Ostatnia minuta", "Ostatni miesiąc": the gender of the unit with one; "Ostatnie 24 godziny", "Ostatnie 30 dni"
@@ -127,6 +141,10 @@ const pl: Texts = {
   // "z … wierszy": the genitive plural for every total above one.
   shown: (shown, total) => `ostatnie ${shown} z ${total} wierszy`,
   empty: 'Brak danych',
+  resetZoom: 'Resetuj powiększenie',
+  zoomKeys: 'Plus i minus powiększają i pomniejszają, Shift ze strzałkami przesuwa.',
+  legend: 'Pokaż lub ukryj serie',
+  noSeries: 'Żadna seria nie jest pokazana',
 };
 
 /** The texts by language (the language part of a code: "pl" for "pl-PL"). */

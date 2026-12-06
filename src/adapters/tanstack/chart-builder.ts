@@ -6,14 +6,14 @@
 
 import * as tc from '@tanstack/charts';
 import type { EntityInfo } from '../../application/ports.ts';
-import type { CardConfig, FocusPreset } from '../../domain/config.ts';
-import { dictionary } from '../../domain/objects.ts';
+import { type CardConfig, entitiesOf, type FocusPreset } from '../../domain/config.ts';
+import { dictionary, ownValue } from '../../domain/objects.ts';
 import type { Datasets } from '../../domain/rows.ts';
 import type { ChartWindow } from '../../domain/time.ts';
 import type { Formatter } from '../format.ts';
 import { textsFor } from '../texts.ts';
 import { describeChart, type TableModel, tableModel, windowText } from './accessible.ts';
-import { asTanStackOptions, type CardContext, type CardDefinition, type CardTheme } from './context.ts';
+import { asTanStackOptions, type CardContext, type CardDefinition, type CardTheme, type ChartView } from './context.ts';
 import { type DataSeries, dataSeries, pointSeries } from './data-series.ts';
 import { definitionChart } from './definition.ts';
 import { facetChart } from './facet.ts';
@@ -22,9 +22,12 @@ import type { HighlightPlan } from './highlight.ts';
 import { isMidnight, scaleTime, type TimeTickLabel } from './local-time-scale.ts';
 import { scaleLinearLocale } from './scales.ts';
 import { buildSpec, type CardSpec } from './spec.ts';
-import { type AtLookup, atLookup, type CardTooltip, cardTooltip, type TooltipMarks, type TooltipPoint } from './tooltip.ts';
+import { fieldName, fieldValue, markDatasetKey } from './mark-data.ts';
+import {
+  type AtLookup, atLookup, type CardTooltip, cardTooltip, markDescription, type TooltipMarks, type TooltipPoint,
+} from './tooltip.ts';
 
-export type { CardDefinition } from './context.ts';
+export type { CardDefinition, ChartView } from './context.ts';
 
 export interface ChartBuilderInput {
   config: CardConfig;
@@ -40,6 +43,8 @@ export interface ChartBuilderInput {
   theme?: CardTheme;
   /** name → (rows, options, {tc, helpers, hass}) => mark */
   customMarks?: Readonly<Record<string, unknown>>;
+  /** The card's interactions on screen (zoom, hidden series, sync cursor); none: as configured. */
+  view?: ChartView;
 }
 
 // Windows over two days show dates in ticks and tooltip headings.
@@ -55,7 +60,7 @@ export class ChartBuilder {
   #series: DataSeries[] | null = null;
   #highlight: HighlightPlan | null = null;
 
-  constructor({ config, data, range, hass, entities, fmt, theme = DEFAULT_THEME, customMarks = {} }: ChartBuilderInput) {
+  constructor({ config, data, range, hass, entities, fmt, theme = DEFAULT_THEME, customMarks = {}, view = {} }: ChartBuilderInput) {
     const longWindow = range.end - range.start > LONG_WINDOW;
     // Time tick labels: times; in long windows the date at midnight ("4.12 12:00 5.12", not "4.12 4.12"); the
     // month ("sty 2026") or the year on ticks that step by months or years.
@@ -78,6 +83,7 @@ export class ChartBuilder {
       scaleLinear: scaleLinearLocale(fmt),
       customMarks: customMarks || {},
       longWindow,
+      view,
     };
   }
 
@@ -89,16 +95,50 @@ export class ChartBuilder {
       this.#marks = { descriptions: dictionary(), order: [] };
       this.#highlight = null;
       // Whatever the dashboard's JS returned: TanStack checks it when mounting.
-      return asTanStackOptions<CardDefinition>(definitionChart(this.#ctx, config.definition));
+      return this.#synced(asTanStackOptions<CardDefinition>(definitionChart(this.#ctx, config.definition)));
     }
     if (config.facet) {
       const { definition, marks, highlight } = facetChart(this.#ctx, config.facet);
       this.#marks = marks;
       this.#focus = undefined;
       this.#highlight = highlight;
-      return definition;
+      return this.#synced(definition);
     }
     return tc.defineChart(this.spec());
+  }
+
+  // A definition with the card's sync cursor; one TanStack cannot add it to (a definition's own shape) without.
+  #synced(definition: CardDefinition): CardDefinition {
+    const cursor = this.#ctx.view.cursor;
+    if (!cursor) return definition;
+    try {
+      return asTanStackOptions<CardDefinition>(tc.defineChart(definition, { cursor }));
+    } catch {
+      return definition;
+    }
+  }
+
+  /**
+   * The entity of a focused point, for its more-info dialog: its row's `entity` (history, statistics, lists, forecasts,
+   * states, intervals), else the column's entity of wide rows (`history: {pv: sensor.pv, …}`) by the mark's value
+   * field; null for rows of no single entity (literal rows, groups of a pipeline).
+   */
+  entityOf(point: Pick<TooltipPoint, 'markId' | 'datum'>): string | null {
+    const own = fieldValue(point.datum, 'entity');
+    if (typeof own === 'string' && own) return own;
+    const desc = markDescription(this.#marks, String(point.markId));
+    if (!desc) return null;
+    const key = markDatasetKey(this.#ctx, desc.o);
+    const dataset = key === null ? undefined : ownValue(this.#ctx.config.data, key);
+    const source = dataset?.history ?? dataset?.statistics;
+    const columns = source === undefined ? null : entitiesOf(source).columns;
+    if (!columns) return null;
+    // A difference has two value fields: its comparison line is `y1`, its primary line `y2` (TanStack's point ids).
+    const axis = desc.name.endsWith('X') ? 'x' : 'y';
+    const id = String(point.markId);
+    const end = id.endsWith(':comparison') ? '1' : id.endsWith(':primary') ? '2' : '';
+    const field = fieldName(desc.o[`${axis}${end}`]) ?? fieldName(desc.o[`${axis}1`]) ?? fieldName(desc.o[`${axis}2`]);
+    return field === null ? null : ownValue(columns, field) ?? null;
   }
 
   /** The spec of the configured marks over `data` (default: the card's rows), with the card's tooltip. */

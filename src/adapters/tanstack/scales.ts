@@ -3,7 +3,7 @@
 // the window; linear domains may end at null (from the data) or at an expression over the data extent; band axes
 // over derived fields cover every slot of the window.
 
-import type { ChartAxisPresentationOptions, ChartPositionScaleOptions, InferableScaleLike } from '@tanstack/charts';
+import type { ChartAxisPresentationOptions, ChartAxisViewportOptions, ChartPositionScaleOptions, InferableScaleLike } from '@tanstack/charts';
 import { scaleBand } from '@tanstack/charts/scales/band';
 import { type LinearScale, scaleLinear } from '@tanstack/charts/scales/linear';
 import { scalePoint } from '@tanstack/charts/scales/point';
@@ -15,6 +15,7 @@ import {
 import { compileChartExpression, isExpression } from '../../domain/expression.ts';
 import type { Datasets } from '../../domain/rows.ts';
 import { type ChartWindow, nextPeriod, startOfPeriod } from '../../domain/time.ts';
+import type { ZoomWindow } from '../../domain/zoom.ts';
 import type { Formatter } from '../format.ts';
 import { asTanStackOptions, type CardContext, channel, formatOf } from './context.ts';
 import { fieldName, fieldValue, markDatasetKey, markRows, rowAccessor } from './mark-data.ts';
@@ -350,8 +351,17 @@ function positionScale(
   if (s.reverse !== undefined) out.reverse = s.reverse;
   if (s.side !== undefined) out.side = s.side;
   if (target.id !== 'x' && target.id !== 'y') out.channel = axis;
-  if (s.viewport !== undefined) out.viewport = asTanStackOptions(s.viewport);
+  // The card's zoom (interactions.zoom) on x, else the viewport as written.
+  const viewport = target.id === 'x' && ctx.view.zoom !== undefined ? zoomViewport(ctx.view.zoom, type) : s.viewport;
+  if (viewport !== undefined && viewport !== null) out.viewport = asTanStackOptions(viewport);
   return out;
+}
+
+// The zoom window as TanStack's axis viewport: dates on a time axis, numbers on a linear one; none on other axes.
+function zoomViewport(w: ZoomWindow | null, type: ScaleType): ChartAxisViewportOptions | null {
+  if (!w) return null;
+  if (type === 'time' || type === 'utc') return { domain: [new Date(w[0]), new Date(w[1])] };
+  return type === 'linear' ? { domain: [w[0], w[1]] } : null;
 }
 
 /** The position scales: x, y, the hidden 0–1 scales of full-size marks, and the named scales. */

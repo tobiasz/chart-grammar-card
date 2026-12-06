@@ -4,11 +4,13 @@
 
 import * as tc from '@tanstack/charts';
 import type {
-  ChartColorOptions, ChartColorScale, ColorLegendIndicatorRenderContext, ColorLegendOptions, SceneNode,
+  ChartColorOptions, ChartColorScale, ChartKey, ColorLegendIndicatorRenderContext, ColorLegendOptions, SceneNode,
 } from '@tanstack/charts';
-import type { ColorConfig, LegendConfig } from '../../domain/config.ts';
+import { type ColorConfig, type LegendConfig, legendToggle } from '../../domain/config.ts';
 import { isExpression } from '../../domain/expression.ts';
+import { textsFor } from '../texts.ts';
 import { asTanStackOptions, type CardContext, formatOf } from './context.ts';
+import { toggleLegend } from './legend.ts';
 import type { MarkDescription } from './marks.ts';
 
 const DEFAULT_CONTINUOUS_RANGE = ['#1e1b4b', '#8b7cf6', '#fbbf24'];
@@ -66,7 +68,8 @@ export function legendStrokes(descriptions: Readonly<Record<string, MarkDescript
       dash: (typeof dash === 'string' && !isExpression(dash)) || typeof dash === 'number' ? String(dash) : undefined,
       width: typeof width === 'number' && Number.isFinite(width) ? width : undefined,
     };
-    const values = desc.z ? new Set(desc.rows.map((d) => desc.z?.(d))) : new Set([desc.label]);
+    // Every row: a series hidden from the legend keeps its swatch.
+    const values = desc.z ? new Set(desc.allRows.map((d) => desc.z?.(d))) : new Set([desc.label]);
     for (const v of values) if (v != null && !out.has(String(v))) out.set(String(v), stroke);
   }
   return out;
@@ -92,8 +95,19 @@ function strokeItems(strokes: ReadonlyMap<string, LineStroke>): ColorLegendOptio
   });
 }
 
-/** The color options of the chart spec; `strokes` (legendStrokes) of its line marks. */
-export function colorOptions(ctx: CardContext, k: ColorConfig, strokes: ReadonlyMap<string, LineStroke> = new Map()): ChartColorOptions {
+/** What a legend that toggles series (`legend.toggle`) needs of the build. */
+export interface LegendBuild {
+  /** Every value of the color scale, hidden series too, in the order TanStack infers them (marks.ts). */
+  domain: readonly ChartKey[];
+  /** A hovered item highlights its series (the chart highlights). */
+  hover: boolean;
+}
+
+/**
+ * The color options of the chart spec; `strokes` (legendStrokes) of its line marks. With `legend.toggle` the legend
+ * is the card's buttons (legend.ts); while a series is hidden the domain keeps it, so no color moves.
+ */
+export function colorOptions(ctx: CardContext, k: ColorConfig, strokes: ReadonlyMap<string, LineStroke> = new Map(), build?: LegendBuild): ChartColorOptions {
   const out: ChartColorOptions = {};
   const continuous = k.type === 'continuous' || k.type === 'sequential';
   // A continuous domain is numeric: [min, max].
@@ -108,6 +122,23 @@ export function colorOptions(ctx: CardContext, k: ColorConfig, strokes: Readonly
     const legend = asTanStackOptions<ColorLegendOptions>({ ...yaml, format });
     const dashed = [...strokes.values()].some((s) => s.dash);
     out.legend = continuous ? tc.colorGradientLegend(legend) : tc.colorLegend(dashed ? { ...legend, items: strokeItems(strokes) } : legend);
+    if (!continuous && build && legendToggle(ctx.config)) {
+      const hidden = ctx.view.hidden ?? new Set<string>();
+      const texts = textsFor(ctx.fmt.language);
+      const itemFormat = formatOf(ctx, yaml.format, undefined) ?? ((v: unknown) => String(v));
+      out.legend = toggleLegend({
+        fallback: out.legend,
+        hidden,
+        label: typeof yaml.label === 'string' ? yaml.label : undefined,
+        format: itemFormat,
+        strokes,
+        hover: build.hover,
+        texts: { legend: texts.legend, noSeries: texts.noSeries },
+        placement: yaml['placement'] === 'bottom' ? 'bottom' : 'top',
+        onToggle: ctx.view.onLegendToggle ?? (() => {}),
+      });
+      if (!k.domain && hidden.size) out.domain = build.domain;
+    }
   }
   return out;
 }

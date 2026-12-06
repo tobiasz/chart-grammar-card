@@ -4,7 +4,7 @@
 
 import type { ChartKey } from '@tanstack/charts';
 import { tooltip } from '@tanstack/charts/tooltip';
-import type { TooltipConfig } from '../../domain/config.ts';
+import { interactionOptions, type TooltipConfig } from '../../domain/config.ts';
 import { compileChartExpression } from '../../domain/expression.ts';
 import { hasOwn, ownValue } from '../../domain/objects.ts';
 import type { Datasets } from '../../domain/rows.ts';
@@ -31,12 +31,23 @@ export interface CardTooltip {
   use: typeof tooltip;
   formatGroup: (points: readonly TooltipPoint[]) => string;
   format: (point: TooltipPoint) => string;
+  /** `interactions.pin: false`: activating a point does not pin its tooltip. */
+  sticky?: false;
 }
 
 /** What a tooltip describes: the marks the card built, in config order. */
 export interface TooltipMarks {
   descriptions: Readonly<Record<string, MarkDescription>>;
   order: readonly string[];
+}
+
+/**
+ * The description of the mark a point belongs to. Points of composite marks carry a suffixed markId: "m0:primary"
+ * (difference), "facet-0:…:m0" (facet).
+ */
+export function markDescription({ descriptions }: TooltipMarks, markId: string): MarkDescription | undefined {
+  const k = [markId, markId.split(':').pop(), markId.split(':')[0]].find((id) => hasOwn(descriptions, id));
+  return k === undefined ? undefined : descriptions[k];
 }
 
 /** `at('dataset', 'field')` in tooltip titles. */
@@ -141,7 +152,8 @@ export function cardTooltip(ctx: CardContext, { descriptions, order }: TooltipMa
     return [heading(points), ...lines].filter(Boolean).join('\n');
   };
 
-  return { use: tooltip, formatGroup, format: (p) => formatGroup([p]) };
+  const pin = interactionOptions(ctx.config).pin;
+  return { use: tooltip, formatGroup, format: (p) => formatGroup([p]), ...(pin ? {} : { sticky: false as const }) };
 }
 
 function pushTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {

@@ -6,7 +6,7 @@ import { renderChartSvg } from '@tanstack/charts/svg';
 import assert from 'node:assert/strict';
 import { createFormatter } from '../../../src/adapters/format.ts';
 import type { ChartBuilder } from '../../../src/adapters/tanstack/chart-builder.ts';
-import type { CustomMark } from '../../../src/adapters/tanstack/context.ts';
+import type { ChartView, CustomMark } from '../../../src/adapters/tanstack/context.ts';
 import type { TooltipPoint } from '../../../src/adapters/tanstack/tooltip.ts';
 import type { CardConfig } from '../../../src/domain/config.ts';
 import type { Datasets, Row } from '../../../src/domain/rows.ts';
@@ -32,8 +32,13 @@ export const series = (values: readonly number[], extra: Row = {}): Row[] => val
 /** A config as it comes from YAML, unchecked (for configs the card must reject). */
 export const yaml = (config: unknown): CardConfig => config as CardConfig;
 
-export function builder(config: CardConfig, data: Datasets, range: ChartWindow = RANGE, extra: { hass?: TestHass; customMarks?: Record<string, CustomMark> } = {}): ChartBuilder {
-  return builderFor({ config, data, range, hass: extra.hass ?? hass, customMarks: extra.customMarks });
+export function builder(
+  config: CardConfig,
+  data: Datasets,
+  range: ChartWindow = RANGE,
+  extra: { hass?: TestHass; customMarks?: Record<string, CustomMark>; view?: ChartView } = {},
+): ChartBuilder {
+  return builderFor({ config, data, range, hass: extra.hass ?? hass, customMarks: extra.customMarks, ...(extra.view ? { view: extra.view } : {}) });
 }
 
 export function build(config: CardConfig, data: Datasets, range: ChartWindow = RANGE, customMarks?: Record<string, CustomMark>) {

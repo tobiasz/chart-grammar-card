@@ -1,7 +1,8 @@
 // One chart spec from the card config: its marks, scales, color scale and tooltip. A facet builds one per cell.
 
-import type { ChartColorOptions, ChartFocusMode, ChartGradient } from '@tanstack/charts';
-import { type FocusPreset, markEntry } from '../../domain/config.ts';
+import * as tc from '@tanstack/charts';
+import type { ChartColorOptions, ChartCursorBinding, ChartFocusMode, ChartGradient } from '@tanstack/charts';
+import { type FocusPreset, interactionOptions, markEntry } from '../../domain/config.ts';
 import type { Datasets } from '../../domain/rows.ts';
 import { colorOptions, legendStrokes } from './color.ts';
 import type { AnyMark, CardContext, CardTheme } from './context.ts';
@@ -24,6 +25,8 @@ export interface CardSpec {
   focus?: ChartFocusMode;
   maxFocusDistance?: number;
   tooltip?: CardTooltip;
+  /** The card's sync cursor (interactions.sync). */
+  cursor?: ChartCursorBinding;
 }
 
 export interface BuiltSpec {
@@ -56,7 +59,16 @@ export function buildSpec(ctx: CardContext, data: Datasets, faceted: boolean, op
     ...(c.guides === false ? { guides: false } : {}),
     ...(c.margin !== undefined ? { margin: c.margin } : {}),
   };
-  if (c.color) spec.color = colorOptions(ctx, c.color, c.color.legend ? legendStrokes(layers.descriptions) : undefined);
+  if (c.color) {
+    spec.color = colorOptions(ctx, c.color, c.color.legend ? legendStrokes(layers.descriptions) : undefined, {
+      domain: layers.colorValues, hover: layers.highlight !== null,
+    });
+  }
+  if (!faceted && interactionOptions(c).sync !== null) {
+    // Synced cards show the shared x: a crosshair unless the card draws its own.
+    if (!(c.marks || []).some((e) => markEntry(e)?.[0] === 'crosshair')) spec.marks.push(tc.crosshair({ x: true, y: false }));
+    if (ctx.view.cursor) spec.cursor = ctx.view.cursor;
+  }
   const marks: TooltipMarks = { descriptions: layers.descriptions, order: layers.order };
   if (c.tooltip !== false && !faceted) {
     if (focus) spec.focus = focus;
