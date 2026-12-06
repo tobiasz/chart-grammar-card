@@ -3,7 +3,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createFormatter } from '../../src/adapters/format.ts';
-import type { Hass } from '../../src/adapters/home-assistant.ts';
+import { type Hass, homeAssistantEntities } from '../../src/adapters/home-assistant.ts';
+import { tanstackTransforms } from '../../src/adapters/tanstack/transforms.ts';
+import { buildDatasets, type ForecastLookup } from '../../src/application/load-datasets.ts';
 import type { DatasetConfig } from '../../src/domain/config.ts';
 import { chartWindow, type ChartWindow } from '../../src/domain/time.ts';
 import { createFakeHass } from '../fixtures/fake-hass.js';
@@ -456,5 +458,172 @@ describe('rows', () => {
   it('passes literal rows through', async () => {
     const d = await fetchData(fakeHass(), { r: { rows: [{ low: 40, high: 55 }] } }, okno(T0, T0 + H));
     assert.deepEqual(d.r, [{ low: 40, high: 55 }]);
+  });
+});
+
+describe('list datasets', () => {
+  // Hourly prices as a Nordpool-style sensor keeps them: today and tomorrow, {start, end, value} with offsets.
+  const isoLocal = (t: number): string => {
+    const d = new Date(t);
+    const off = -d.getTimezoneOffset();
+    const pad = (n: number): string => String(Math.abs(Math.trunc(n))).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00${off < 0 ? '-' : '+'}${pad(off / 60)}:${pad(off % 60)}`;
+  };
+  const DAY0 = local(2026, 11, 6);
+  const day = (start: number): { start: string; end: string; value: number }[] => Array.from({ length: 24 }, (_, h) => ({
+    start: isoLocal(start + h * H), end: isoLocal(start + (h + 1) * H), value: 0.1 + h / 100,
+  }));
+  const priceStates = (tomorrow: unknown = day(DAY0 + D)): TestHass['states'] => ({
+    'sensor.price': { state: '0.2', attributes: { friendly_name: 'Price', unit_of_measurement: 'EUR/kWh', raw_today: day(DAY0), raw_tomorrow: tomorrow } },
+  });
+
+  it('reads the attributes in order, into the future, without a history query', async () => {
+    const hass = fakeHass({ states: priceStates() });
+    // Today and tomorrow, at 14:45 today: the window reaches 33 h past now.
+    const range = chartWindow({ span: { length: '48h', start: 'day' } }, DAY0 + 14.75 * H);
+    const d = await fetchData(hass, { p: { list: 'sensor.price', attribute: ['raw_today', 'raw_tomorrow'], fields: { t: 'start', v: 'value' } } }, range);
+    assert.equal(hass.calls.length, 0);
+    assert.equal(d.p.length, 48);
+    assert.deepEqual(d.p.slice(0, 2).map((r) => [(+r.t - DAY0) / H, r.v, r.hour, r.series, r.entity]), [[0, 0.1, 0, 'Price', 'sensor.price'], [1, 0.11, 1, 'Price', 'sensor.price']]);
+    assert.equal(+(d.p.at(-1)?.t ?? 0), DAY0 + D + 23 * H);
+    assert.equal(d.p.at(-1)?.day, '7.12');
+    assert.equal(typeof d.p[0]?.['end'], 'string', 'unmapped keys are copied as they are');
+    // Tomorrow not published yet: today only.
+    const before = await fetchData(fakeHass({ states: priceStates(null) }), { p: { list: 'sensor.price', attribute: ['raw_today', 'raw_tomorrow'], fields: { t: 'start', v: 'value' } } }, range);
+    assert.equal(before.p.length, 24);
+  });
+
+  it('clips to the window by t, or by the [start, end) interval when both are mapped', async () => {
+    const hass = fakeHass({ states: priceStates() });
+    const range = chartWindow({ span: '24h' }, DAY0 + 30.5 * H); // 6:30 yesterday → 6:30 tomorrow
+    const byT = await fetchData(hass, { p: { list: 'sensor.price', attribute: ['raw_today', 'raw_tomorrow'], fields: { t: 'start', v: 'value' } } }, range);
+    assert.deepEqual([(+(byT.p[0]?.t ?? 0) - DAY0) / H, (+(byT.p.at(-1)?.t ?? 0) - DAY0) / H], [7, 30]);
+    const byInterval = await fetchData(hass, { p: { list: 'sensor.price', attribute: ['raw_today', 'raw_tomorrow'], fields: { t: 'start', start: 'start', end: 'end', v: 'value' } } }, range);
+    assert.deepEqual([(+(byInterval.p[0]?.t ?? 0) - DAY0) / H, (+(byInterval.p.at(-1)?.t ?? 0) - DAY0) / H], [6, 30]);
+    assert.ok(byInterval.p.every((r) => r.start instanceof Date && r.end instanceof Date));
+  });
+
+  it('takes a dataset offset, span, transform, filter and names, like other datasets', async () => {
+    const hass = fakeHass({ states: priceStates() });
+    const range = chartWindow({ span: { length: '24h', start: 'day', offset: '+1d' } }, DAY0 + 14 * H); // tomorrow
+    const d = await fetchData(hass, {
+      today: { list: 'sensor.price', attribute: 'raw_today', fields: { t: 'start', v: 'value' }, offset: '-1d', transform: 'v * 100', filter: 'v >= 30', names: { 'sensor.price': 'today' } },
+      last: { list: 'sensor.price', attribute: 'raw_tomorrow', fields: { t: 'start', v: 'value' }, span: '3h' },
+    }, range);
+    assert.deepEqual(d.today.map((r) => (+r.t - DAY0 - D) / H), Array.from({ length: 4 }, (_, i) => 20 + i), 'laid over tomorrow, 30 and more');
+    assert.ok(Math.abs(Number(d.today[0]?.v) - 30) < 1e-9);
+    assert.equal(d.today[0]?.series, 'today');
+    // A span counts back from the window end (lists are not capped at now).
+    assert.deepEqual(d.last.map((r) => (+r.t - DAY0 - D) / H), [21, 22, 23]);
+  });
+
+  it('reads object maps and local times without offset, and several entities as series', async () => {
+    const hass = fakeHass({
+      states: {
+        'sensor.spot': { state: '1', attributes: { friendly_name: 'Spot', prices: { [isoLocal(DAY0 + 10 * H)]: 512, [isoLocal(DAY0 + 11 * H)]: 498 } } },
+        'sensor.tariff': { state: '1', attributes: { prices: [{ dtime: '2026-12-06 00:15:00', price: 776.43 }, { dtime: '2026-12-06 00:30:00', price: 760 }] } },
+      },
+    });
+    const range = chartWindow({ span: { length: '24h', start: 'day' } }, DAY0 + 12 * H);
+    const d = await fetchData(hass, {
+      spot: { list: 'sensor.spot', attribute: 'prices' },
+      both: { list: ['sensor.spot', 'sensor.tariff'], attribute: 'prices', fields: { v: '= d.v ?? d.price', t: '= d.t ?? d.dtime' } },
+    }, range);
+    assert.deepEqual(d.spot.map((r) => [(+r.t - DAY0) / H, r.v]), [[10, 512], [11, 498]]);
+    assert.deepEqual(d.both.map((r) => [r.series, (+r.t - DAY0) / H, r.v]), [['Spot', 10, 512], ['Spot', 11, 498], ['sensor.tariff', 0.25, 776.43], ['sensor.tariff', 0.5, 760]]);
+  });
+});
+
+describe('forecast datasets', () => {
+  const NOW = local(2026, 11, 6, 14, 30);
+  const hourly = [0, 1, 2].map((h) => ({ datetime: new Date(local(2026, 11, 6, 15 + h)).toISOString(), temperature: 3 - h, condition: 'cloudy', precipitation: 0 }));
+  const daily = [0, 1].map((k) => ({ datetime: new Date(local(2026, 11, 6 + k)).toISOString(), temperature: 5 + k, templow: -1 - k }));
+  const forecasts: ForecastLookup = (entity, type) => (entity !== 'weather.home' ? undefined : type === 'daily' ? daily : type === 'hourly' ? hourly : undefined);
+  const range = chartWindow({ span: { length: '48h', start: 'day' } }, NOW);
+  const build = <K extends string>(data: Record<K, DatasetConfig>, lookup?: ForecastLookup) => buildDatasets(data, { window: range, histories: new Map(), statistics: new Map() }, {
+    entities: homeAssistantEntities({ states: { 'weather.home': { state: 'cloudy', attributes: { friendly_name: 'Home' } } } }),
+    labels: PL, transforms: tanstackTransforms, forecasts: lookup,
+  }) as Record<K, TestRow[]>;
+
+  it('makes rows of the latest forecast: t from datetime, every key copied, derived fields, no v unless mapped', () => {
+    const d = build({ h: { forecast: 'weather.home' }, t: { forecast: 'weather.home', type: 'hourly', fields: { v: 'temperature' } }, d: { forecast: 'weather.home', type: 'daily' } }, forecasts);
+    assert.deepEqual(d.h.map((r) => [r.hour, r['temperature'], r['condition'], r.series, 'v' in r]), [[15, 3, 'cloudy', 'Home', false], [16, 2, 'cloudy', 'Home', false], [17, 1, 'cloudy', 'Home', false]]);
+    assert.equal(d.h[0]?.['datetime'], hourly[0]?.datetime);
+    assert.deepEqual(d.t.map((r) => r.v), [3, 2, 1]);
+    assert.deepEqual(d.d.map((r) => [r.day, r['temperature'], r['templow']]), [['6.12', 5, -1], ['7.12', 6, -2]]);
+  });
+
+  it('has no rows before the first forecast arrives', () => {
+    assert.deepEqual(build({ h: { forecast: 'weather.home' } }), { h: [] });
+    assert.deepEqual(build({ h: { forecast: 'weather.cabin' } }, forecasts), { h: [] });
+  });
+});
+
+describe('pipeline and derived datasets', () => {
+  // Hourly states 0…47 over two days from Saturday 2026-12-05 00:00.
+  const S = local(2026, 11, 5);
+  const hourlyHass = (): RecordingHass => fakeHass({
+    history: { 'sensor.t': Array.from({ length: 48 }, (_, i) => ({ s: String(i % 24), lu: sec(S + i * H) })) },
+    states: { 'sensor.t': { attributes: { friendly_name: 'Bedroom' } } },
+  });
+  const range = okno(S, S + 48 * H, S + 48 * H);
+
+  it('runs the steps after filter, a duration size at the resample step', async () => {
+    const d = await fetchData(hourlyHass(), {
+      t: {
+        history: 'sensor.t', resample: '1h', filter: 'd.hour >= 1',
+        pipeline: [{ rollingWindow: { size: '2h', outputs: { avg2: { value: 'v', reduce: 'mean' } } } }, { select: { select: 'max', value: 'avg2', by: 'date' } }],
+      },
+    }, range);
+    // 1…23 per day after the filter; the 2-hour mean peaks at 22.5 (22 and 23) each day.
+    assert.deepEqual(d.t.map((r) => [r.day, r.hour, r['avg2']]), [['5.12', 23, 22.5], ['6.12', 23, 22.5]]);
+  });
+
+  it('derives a dataset from the final rows of another, which marks may still use', async () => {
+    const hass = hourlyHass();
+    const d = await fetchData(hass, {
+      histogram: { from: 'base', filter: 'd.share > 0', pipeline: [{ binX: { value: 'v', thresholds: [0, 6, 12, 18, 24], outputs: { count: { reduce: 'count' } } } }], unit: 'h' },
+      base: { history: 'sensor.t', resample: '1h', pipeline: [{ normalize: { value: '= d.v + 1', by: 'date', as: 'share' } }] },
+      typical: { from: 'base', pipeline: [{ groupBy: { by: 'hour', outputs: { mean: { value: 'v', reduce: 'mean' }, n: { reduce: 'count' } } } }] },
+    }, range);
+    assert.equal(hass.calls.length, 1, 'derived datasets query nothing');
+    assert.deepEqual(Object.keys(d), ['histogram', 'base', 'typical'], 'keys in config order');
+    assert.equal(d.base.length, 49);
+    assert.ok(d.base.every((r) => typeof r['share'] === 'number'), 'the base pipeline ran before the derived ones');
+    // 0…23 twice, and the bucket at the window end (now) holding 23; the filter runs on the base's `share`.
+    assert.deepEqual(d.histogram.map((r) => [r['x1'], r['x2'], r['count']]), [[0, 6, 12], [6, 12, 12], [12, 18, 12], [18, 24, 13]]);
+    assert.equal(d.typical.length, 24);
+    assert.deepEqual([d.typical[0]?.['hour'], d.typical[0]?.['mean'], d.typical[0]?.['n']], [0, 23 / 3, 3]);
+  });
+
+  it('a derived dataset takes the row step of its base for durations, and chains', async () => {
+    const d = await fetchData(hourlyHass(), {
+      a: { history: 'sensor.t', resample: '1h' },
+      b: { from: 'a' },
+      c: { from: 'b', pipeline: [{ rollingWindow: { size: '24h', partial: false, outputs: { day: { value: 'v', reduce: 'mean' } } } }] },
+    }, range);
+    assert.equal(d.c.length, 49 - 23);
+    assert.equal(d.c[0]?.['day'], 11.5);
+  });
+
+  it('gives rows a step makes with a t their derived fields (shared Date objects), keeping outputs of those names', async () => {
+    const d = await fetchData(hourlyHass(), {
+      days: { history: 'sensor.t', resample: '1h', pipeline: [{ groupBy: { by: { t: 'date' }, outputs: { max: { value: 'v', reduce: 'max' } } } }] },
+      raw: { history: 'sensor.t', resample: '1h' },
+    }, range);
+    assert.deepEqual(d.days.map((r) => [r.day, r.weekday, r.hour, r['max']]), [['5.12', 'sob.', 0, 23], ['6.12', 'niedz.', 0, 23], ['7.12', 'pon.', 0, 23]]);
+    assert.equal(d.days[1]?.t, d.raw[24]?.t, 'the same Date object as other datasets at that instant');
+  });
+
+  it('names the dataset and the step when a step fails', async () => {
+    const run = (pipeline: unknown) => fetchData(hourlyHass(), { t: { history: 'sensor.t', pipeline } as DatasetConfig }, range);
+    await assert.rejects(run([{ binX: { value: 'v', thresholds: -1 } }]), /^Error: dataset "t", pipeline step 1: binX: bin: thresholds must be a positive finite number$/);
+    await assert.rejects(run([{ select: { select: 'first' } }, { rank: { value: '= d.no.such' } }]), /^Error: dataset "t", pipeline step 2: rank: Cannot read properties of undefined/);
+    await assert.rejects(run([{ rollingWindow: { size: '3h', outputs: { a: { value: 'v', reduce: 'mean' } } } }]), /dataset "t", pipeline step 1: rollingWindow: size "3h" needs rows at a fixed step/);
+    await assert.rejects(run([{ cumulative: { outputs: { source: { value: 'v', reduce: 'sum' } } } }]), /pipeline step 1: cumulative: cumulative: output name "source" is reserved/);
+  });
+
+  it('rejects datasets deriving from each other when loading an unchecked config', async () => {
+    await assert.rejects(fetchData(fakeHass(), { a: { from: 'b' }, b: { from: 'a' } }, range), /datasets derive from each other: a → b → a/);
   });
 });

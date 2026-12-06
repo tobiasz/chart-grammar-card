@@ -1,11 +1,13 @@
-// The card's two steps as the card composes them, for tests: datasets loaded over Home Assistant's websocket, and
-// a ChartBuilder for a hass object.
+// The card's two steps as the card composes them, for tests: datasets loaded over Home Assistant's websocket (and
+// its forecast subscriptions), and a ChartBuilder for a hass object.
 
 import { createFormatter } from '../../src/adapters/format.ts';
-import { type Hass, homeAssistantEntities, homeAssistantHistory } from '../../src/adapters/home-assistant.ts';
+import { type Hass, homeAssistantEntities, homeAssistantForecasts, homeAssistantHistory } from '../../src/adapters/home-assistant.ts';
 import { ChartBuilder, type ChartBuilderInput } from '../../src/adapters/tanstack/chart-builder.ts';
-import { loadDatasets } from '../../src/application/load-datasets.ts';
-import type { DatasetConfig } from '../../src/domain/config.ts';
+import { tanstackTransforms } from '../../src/adapters/tanstack/transforms.ts';
+import { ForecastFeed } from '../../src/application/forecasts.ts';
+import { type ForecastLookup, loadDatasets } from '../../src/application/load-datasets.ts';
+import { type DatasetConfig, forecastKeys } from '../../src/domain/config.ts';
 import type { DateLabels } from '../../src/domain/rows.ts';
 import type { ChartWindow } from '../../src/domain/time.ts';
 
@@ -23,14 +25,32 @@ export type TestRow = {
   state: unknown;
 } & Record<string, unknown>;
 
-/** loadDatasets over a hass object (what fetchData was before the TypeScript port). */
+/** The first forecast of every forecast dataset, subscribed over hass.connection and unsubscribed again. */
+export async function firstForecasts(hass: Pick<Hass, 'connection'>, data: Readonly<Record<string, DatasetConfig>> | undefined): Promise<ForecastLookup> {
+  const keys = forecastKeys(data);
+  if (!keys.length) return () => undefined;
+  let feed: ForecastFeed | undefined;
+  await new Promise<void>((resolve, reject) => {
+    feed = new ForecastFeed(() => {
+      if (keys.every((k) => feed?.latest(k.entity, k.type))) resolve();
+    }, reject);
+    feed.sync(homeAssistantForecasts(hass), keys);
+  });
+  feed?.close();
+  return feed ? feed.latest : () => undefined;
+}
+
+/** loadDatasets over a hass object, as the card composes it (forecasts: the first one of each). */
 export async function fetchData(
   hass: Hass,
   data: Readonly<Record<string, DatasetConfig>> | undefined,
   window: ChartWindow,
   labels: DateLabels = createFormatter(hass.locale),
 ): Promise<Record<string, TestRow[]>> {
-  const rows = await loadDatasets(data, window, { source: homeAssistantHistory(hass), entities: homeAssistantEntities(hass), labels });
+  const forecasts = await firstForecasts(hass, data);
+  const rows = await loadDatasets(data, window, {
+    source: homeAssistantHistory(hass), entities: homeAssistantEntities(hass), labels, transforms: tanstackTransforms, forecasts,
+  });
   return rows as Record<string, TestRow[]>;
 }
 

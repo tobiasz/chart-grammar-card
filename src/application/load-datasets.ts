@@ -7,30 +7,59 @@
 //     on:     {history: humidifier.x, as: intervals, when: "on"}                # intervals {start, end, state}
 //     energy: {statistics: sensor.x, period: hour, stat: mean}                  # long-term statistics
 //     fixed:  {rows: [{y: 24}]}                                                 # literal rows
+//     price:  {list: sensor.price, attribute: [raw_today, raw_tomorrow], fields: {t: start, v: value}}
+//     sky:    {forecast: weather.home, type: hourly}                            # {t, temperature, condition, …}
+//     avg:    {from: temp, pipeline: [{rollingWindow: {size: 24h, outputs: {…}}}]}   # derived from `temp`
 //
-// Datasets with the same `offset` share one history query; statistics are queried per dataset, all in parallel.
-// The window end may lie in the future (`span: {end: day}`): data stops at now and the rest of the axis stays
-// empty. Order per dataset: transform, then resample, then filter (once every dataset is built).
+// Two steps, so the card can rebuild without querying: fetchRecorded asks the recorder (datasets with the same
+// `offset` share one history query; statistics per dataset; all in parallel), buildDatasets turns its answers and
+// what is known now (list attributes, the latest forecasts) into rows. The window end may lie in the future
+// (`span: {end: day}`): recorded data stops at now and the rest of the axis stays empty, lists and forecasts fill it.
+// Order per dataset: transform, then resample, then filter, then pipeline; a derived dataset (`from:`) starts from
+// the final rows of its base and has only filter and pipeline.
 
-import { type DatasetConfig, type EntitySource, entitiesOf, historyAttribute, intervalStates, resampleOptions, transformOf } from '../domain/config.ts';
+import {
+  attributesOf, type DatasetConfig, datasetOrder, type EntitySource, entitiesOf, type ForecastType, forecastType,
+  historyAttribute, intervalStates, resampleOptions, sourceOf, transformOf,
+} from '../domain/config.ts';
 import { compileRowFilter, compileValueTransform, type TransformRow } from '../domain/expression.ts';
 import { intervalsOf } from '../domain/intervals.ts';
-import { ownValue } from '../domain/objects.ts';
+import { attributeItems, compileFields, type FieldsConfig, type Item, itemRows } from '../domain/lists.ts';
+import { isRecord, ownValue } from '../domain/objects.ts';
 import { resample } from '../domain/resample.ts';
 import { type DateLabels, type Datasets, numberOrNull, type Row, sharedDates, valueRows, wideRows } from '../domain/rows.ts';
 import { holdLastState, numericPoints, type Point, statesFrom, type TimedState } from '../domain/states.ts';
 import { addDuration, type ChartWindow, parseDuration, parseOffset } from '../domain/time.ts';
-import type { EntityInfo, HistorySource, RecordedState, StatisticPoint } from './ports.ts';
+import { runPipeline } from './pipeline.ts';
+import type { EntityInfo, ForecastItem, HistorySource, RecordedState, StatisticPoint, TransformRunner } from './ports.ts';
 
-export interface LoadDatasetsDeps {
-  source: HistorySource;
+type DatasetsConfig = Readonly<Record<string, DatasetConfig>> | undefined;
+
+/** The latest forecast of an entity and type; undefined until one has arrived. */
+export type ForecastLookup = (entity: string, type: ForecastType) => readonly ForecastItem[] | undefined;
+
+/** What building rows needs besides the recorder's answers. */
+export interface BuildDeps {
   entities: EntityInfo;
   /** Labels of the derived `day` and `weekday` fields. */
   labels: DateLabels;
+  transforms: TransformRunner;
+  forecasts?: ForecastLookup;
+}
+
+export interface LoadDatasetsDeps extends BuildDeps {
+  source: HistorySource;
 }
 
 type HistoryAnswer = Readonly<Record<string, readonly RecordedState[]>>;
 type StatisticsAnswer = Readonly<Record<string, readonly StatisticPoint[]>>;
+
+/** What the recorder answered for a window: history per offset, statistics per dataset. */
+export interface Recorded {
+  readonly window: ChartWindow;
+  readonly histories: ReadonlyMap<number, HistoryAnswer>;
+  readonly statistics: ReadonlyMap<string, StatisticsAnswer>;
+}
 
 /** Where a dataset's data lies on the chart's time axis, and in recorded time. */
 interface DatasetWindow {
@@ -38,7 +67,7 @@ interface DatasetWindow {
   offset: number;
   /** First instant on the axis: the window start, or later for a dataset `span`. */
   start: number;
-  /** Last instant on the axis: the window end, or now when that comes first. */
+  /** Last instant on the axis: the window end, or now when that comes first for recorded data. */
   end: number;
   /** The same end in recorded time. */
   recordedEnd: number;
@@ -53,9 +82,11 @@ interface Planned {
   window: DatasetWindow;
 }
 
+// Recorded data (history, statistics) ends at now; lists and forecasts reach into the future, to the window end.
 function datasetWindow(dataset: DatasetConfig, { start, end, now }: ChartWindow): DatasetWindow {
   const offset = parseOffset(dataset.offset);
-  const recordedEnd = Math.min(end + offset, now);
+  const kind = sourceOf(dataset);
+  const recordedEnd = kind === 'list' || kind === 'forecast' ? end + offset : Math.min(end + offset, now);
   // A dataset `span` is the last part of the data: it ends where the data ends (now, or the window end).
   const span = dataset.span ? parseDuration(dataset.span, null) : null;
   return {
@@ -67,26 +98,58 @@ function datasetWindow(dataset: DatasetConfig, { start, end, now }: ChartWindow)
   };
 }
 
-/** Fetches and builds every dataset of `datasets` for `window`. */
-export async function loadDatasets(
-  datasets: Readonly<Record<string, DatasetConfig>> | undefined,
-  window: ChartWindow,
-  deps: LoadDatasetsDeps,
-): Promise<Datasets> {
-  const planned: Planned[] = Object.entries(datasets || {})
-    .map(([key, dataset]) => ({ key, dataset, window: datasetWindow(dataset, window) }));
-  const [histories, statistics] = await Promise.all([queryHistory(planned, deps.source), queryStatistics(planned, deps.source)]);
+function plan(datasets: DatasetsConfig, window: ChartWindow): Planned[] {
+  return Object.entries(datasets || {}).map(([key, dataset]) => ({ key, dataset: dataset || {}, window: datasetWindow(dataset || {}, window) }));
+}
+
+/** Asks the recorder for what the datasets need in `window`: history and statistics, all in parallel. */
+export async function fetchRecorded(datasets: DatasetsConfig, window: ChartWindow, source: HistorySource): Promise<Recorded> {
+  const planned = plan(datasets, window);
+  const [histories, statistics] = await Promise.all([queryHistory(planned, source), queryStatistics(planned, source)]);
+  return { window, histories, statistics };
+}
+
+/**
+ * Rows of every dataset: from the recorder's answers, the entities' attributes and the latest forecasts, in
+ * dependency order (`from:`), each with its filter and pipeline. Keys follow the config.
+ */
+export function buildDatasets(datasets: DatasetsConfig, recorded: Recorded, deps: BuildDeps): Datasets {
+  const planned = new Map(plan(datasets, recorded.window).map((p) => [p.key, p]));
   const dateOf = sharedDates();
-  const out: Datasets = {};
-  for (const p of planned) {
-    const { rows, history, statistics: ids } = p.dataset;
-    if (rows) out[p.key] = rows.map((r) => ({ ...r }));
-    else if (history) out[p.key] = historyRows(p, history, histories.get(p.window.offset) ?? {}, deps, dateOf);
-    else if (ids) out[p.key] = statisticsRows(p, ids, statistics.get(p.key), deps, dateOf);
-    else out[p.key] = [];
+  const built = new Map<string, readonly Row[]>();
+  for (const key of datasetOrder(datasets)) {
+    const p = planned.get(key);
+    if (!p) continue;
+    const rows = filtered(sourceRows(p, recorded, deps, dateOf, built), p.dataset);
+    built.set(key, runPipeline(rows, p.dataset.pipeline, { datasets, key, runner: deps.transforms, dateOf, labels: deps.labels }));
   }
-  for (const p of planned) out[p.key] = filtered(out[p.key] ?? [], p.dataset);
+  const out: Datasets = {};
+  for (const key of planned.keys()) out[key] = built.get(key) ?? [];
   return out;
+}
+
+/** Fetches and builds every dataset of `datasets` for `window`. */
+export async function loadDatasets(datasets: DatasetsConfig, window: ChartWindow, deps: LoadDatasetsDeps): Promise<Datasets> {
+  return buildDatasets(datasets, await fetchRecorded(datasets, window, deps.source), deps);
+}
+
+function sourceRows(
+  p: Planned,
+  recorded: Recorded,
+  deps: BuildDeps,
+  dateOf: (t: number) => Date,
+  built: ReadonlyMap<string, readonly Row[]>,
+): readonly Row[] {
+  const d = p.dataset;
+  switch (sourceOf(d)) {
+    case 'rows': return (d.rows ?? []).map((r) => ({ ...r }));
+    case 'history': return d.history ? historyRows(p, d.history, recorded.histories.get(p.window.offset) ?? {}, deps, dateOf) : [];
+    case 'statistics': return d.statistics ? statisticsRows(p, d.statistics, recorded.statistics.get(p.key), deps, dateOf) : [];
+    case 'list': return listRows(p, deps, dateOf);
+    case 'forecast': return forecastRows(p, deps, dateOf);
+    case 'from': return built.get(String(d.from)) ?? [];
+    case null: return [];
+  }
 }
 
 // One history query per offset, covering every dataset with that offset (from the earliest dataset start).
@@ -95,7 +158,7 @@ async function queryHistory(planned: readonly Planned[], source: HistorySource):
   const groups = new Map<number, { window: DatasetWindow; history: EntitySource; attribute?: string }[]>();
   for (const { dataset, window } of planned) {
     const { history } = dataset;
-    if (history) groups.set(window.offset, [...(groups.get(window.offset) ?? []), { window, history, attribute: historyAttribute(dataset) }]);
+    if (history && dataset.from === undefined) groups.set(window.offset, [...(groups.get(window.offset) ?? []), { window, history, attribute: historyAttribute(dataset) }]);
   }
   const answers = await Promise.all([...groups].map(async ([offset, group]): Promise<[number, HistoryAnswer]> => {
     const entities = [...new Set(group.flatMap((d) => entitiesOf(d.history).list))];
@@ -111,7 +174,7 @@ async function queryHistory(planned: readonly Planned[], source: HistorySource):
 // Statistics per dataset (rows or history win when a dataset has them too), skipped when its window is empty.
 async function queryStatistics(planned: readonly Planned[], source: HistorySource): Promise<Map<string, StatisticsAnswer>> {
   const answers = await Promise.all(planned.map(async ({ key, dataset: d, window: w }): Promise<[string, StatisticsAnswer] | null> => {
-    if (!d.statistics || d.rows || d.history || w.end <= w.start) return null;
+    if (!d.statistics || sourceOf(d) !== 'statistics' || w.end <= w.start) return null;
     return [key, await source.statistics({
       ids: entitiesOf(d.statistics).list,
       start: w.start + w.offset,
@@ -148,7 +211,7 @@ function historyRows(
   { dataset, window: w }: Planned,
   source: EntitySource,
   history: HistoryAnswer,
-  deps: LoadDatasetsDeps,
+  deps: BuildDeps,
   dateOf: (t: number) => Date,
 ): readonly Row[] {
   const { list, columns } = entitiesOf(source);
@@ -186,7 +249,7 @@ function statisticsRows(
   { dataset, window: w }: Planned,
   ids: EntitySource,
   answer: StatisticsAnswer | undefined,
-  deps: LoadDatasetsDeps,
+  deps: BuildDeps,
   dateOf: (t: number) => Date,
 ): readonly Row[] {
   const { list, columns } = entitiesOf(ids);
@@ -210,6 +273,52 @@ function statisticsRows(
     return wideRows(Object.entries(columns).map(([column, entity]) => [column, points(entity, column)]), false, dateOf, deps.labels);
   }
   return list.flatMap((entity) => valueRows(points(entity), entity, series(entity), dateOf, deps.labels));
+}
+
+// The dataset `transform` of every value (a per-column map has none here), compiled.
+function valueTransform(dataset: DatasetConfig): Transform | null {
+  const text = transformOf(dataset);
+  return text == null ? null : compileValueTransform(text);
+}
+
+// Rows of a list in the entities' attributes now (`attribute:` one or several, concatenated in order).
+function listRows({ dataset, window: w }: Planned, deps: BuildDeps, dateOf: (t: number) => Date): Row[] {
+  const fields = compileFields(dataset.fields);
+  const attributes = attributesOf(dataset);
+  return itemSourceRows(dataset, w, deps, dateOf, fields, (entity) => attributes.flatMap((a) => attributeItems(deps.entities.attribute(entity, a))));
+}
+
+// The forecast's own `datetime` is `t`, unless `fields:` maps `t` otherwise.
+const FORECAST_FIELDS: FieldsConfig = { t: 'datetime' };
+
+// Rows of the latest forecast of each entity (none until the first one arrives).
+function forecastRows({ dataset, window: w }: Planned, deps: BuildDeps, dateOf: (t: number) => Date): Row[] {
+  const type = forecastType(dataset);
+  const fields = compileFields(dataset.fields, FORECAST_FIELDS);
+  return itemSourceRows(dataset, w, deps, dateOf, fields, (entity) => (deps.forecasts?.(entity, type) ?? []).filter(isRecord));
+}
+
+function itemSourceRows(
+  dataset: DatasetConfig,
+  w: DatasetWindow,
+  deps: BuildDeps,
+  dateOf: (t: number) => Date,
+  fields: ReturnType<typeof compileFields>,
+  itemsOf: (entity: string) => readonly Item[],
+): Row[] {
+  const source = dataset.list ?? dataset.forecast;
+  if (source === undefined) return [];
+  const series = seriesNamer(dataset, deps.entities);
+  const transform = valueTransform(dataset);
+  return entitiesOf(source).list.flatMap((entity) => itemRows(itemsOf(entity), {
+    fields,
+    bounds: { start: w.start, end: w.end, offset: w.offset },
+    entity,
+    series: series(entity),
+    transform: transform && ((v) => transform(v, { entity })),
+    dateOf,
+    labels: deps.labels,
+  }));
 }
 
 // `filter`: an expression over the row (`d`, and `v` for rows with a value); false drops the row.

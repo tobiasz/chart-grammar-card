@@ -16,6 +16,7 @@ import { loadDatasets } from '../application/load-datasets.ts';
 import { createFormatter } from '../adapters/format.ts';
 import { type Hass, homeAssistantEntities, homeAssistantHistory } from '../adapters/home-assistant.ts';
 import { ChartBuilder } from '../adapters/tanstack/chart-builder.ts';
+import { tanstackTransforms } from '../adapters/tanstack/transforms.ts';
 import { type CardConfig, parseCardConfig } from '../domain/config.ts';
 import type { Datasets } from '../domain/rows.ts';
 import { type ChartWindow, chartWindow, parseDuration } from '../domain/time.ts';
@@ -206,6 +207,7 @@ export class ChartGrammarCard extends HTMLElement {
         source: homeAssistantHistory(hass),
         entities: homeAssistantEntities(hass),
         labels: createFormatter(hass.locale),
+        transforms: tanstackTransforms,
       });
       if (id !== this._request) return; // superseded (setConfig, reconnect): _fetchLatest runs again
       this._range = range;
