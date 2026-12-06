@@ -315,11 +315,17 @@ Card additions (removed before the mark is handed to TanStack):
 | `values: "= [Number(hass.states['input_number.x'].state)]"` | rows computed on every refresh (`hass`, `range`) |
 | `layout: group` / `{group: {padding: 0.2}}` / `{stack: {…}}` | TanStack `group()` / `stack()`: bars side by side or a configured stack |
 | `curve: smooth` | `linear`, `smooth` (monotone), `step`, `step-before`, `step-middle`, `basis`, `natural`, `catmull-rom`, `monotone-y`; on `lineY`, `lineX`, `areaY`, `areaX`, `link`, `ridgelineY/X`, `violinY/X` (other marks, e.g. `differenceY`, have no curve: an error) |
-| `gradient: true` / `[0.45, 0.02]` | fills `areaY`/`areaX` with a gradient in the `fill`/`stroke` color |
+| `gradient: true` / `[0.45, 0.02]` | fills `areaY`/`areaX` with a gradient in the `fill`/`stroke` color, from the bottom of the area to its top |
 | `x: full` / `y: full` | a `rect` or band across the whole width / height (e.g. periods when a device ran) |
 | `decorative: true` | no pointer target (backgrounds, bands) |
 | `label`, `unit`, `precision` | label, unit and decimals in the tooltip (`precision: {series name: 2}` per series); units are written as Home Assistant writes them (see [Theming](#theming)) |
 | `tooltip: "= …"` / `false` | a custom tooltip line (`d` row, `p` point, [`fmt`](#formats-and-fmt)), or no line |
+
+An `areaY` of one series without `y1` fills to the bottom of the y axis, as in apexcharts-card: from 0 when the axis
+holds 0, else from the bottom of the axis (after `nice`), so a gradient fades out at the bottom of the plot. It does not
+pull the axis down to 0 (an area of 18–25 °C gets an axis around 18–26): write `scales: {y: {domain: [0, null]}}` for an
+axis from 0, or `y1` for a baseline of your own. Several series in one area (a dataset of several entities) stack from
+0. `areaX` does the same on x.
 
 Lines, areas, dots and differences get a `z` automatically: the mark's `label`, otherwise the entity name (`series`;
 for wide rows the column name from `names`). With several entities a labelled mark gets `label · series`. When two

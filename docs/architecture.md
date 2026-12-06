@@ -40,8 +40,9 @@ src/
   is the Intl formatter for `hass.locale`. `tanstack/transforms.ts` is the `TransformRunner` on TanStack's
   transforms and reducers. `tanstack/` builds the chart:
   `chart-builder.ts` picks the definition, facet or spec path; `spec.ts` assembles one spec from `marks.ts`
-  (with `series.ts` for automatic `z` and `mark-data.ts` for rows and labels), `scales.ts` (with
-  `local-time-scale.ts`), `color.ts` and `tooltip.ts`; `facet.ts` and `definition.ts` are the other two paths;
+  (with `series.ts` for automatic `z`, `mark-data.ts` for rows and labels and `area-baseline.ts` for areas that fill
+  to the bottom of their axis, read from the resolved scale in TanStack's `resolveLayout`), `scales.ts` (x, y and
+  named scales alike, with `local-time-scale.ts`), `color.ts` and `tooltip.ts`; `facet.ts` and `definition.ts` are the other two paths;
   `context.ts` holds what every part reads and the two named loose boundaries (`AnyMark`, `asTanStackOptions`).
 - **ui**: `card.ts` is the element's lifecycle (config, hass updates, one fetch at a time, refresh timer, forecast
   subscriptions while attached and connected, rebuilds from the kept recorder answers when a forecast arrives or a

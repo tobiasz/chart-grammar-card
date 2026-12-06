@@ -138,6 +138,89 @@ describe('marks and scales', () => {
   });
 });
 
+describe('areas fill to the bottom of the axis', () => {
+  type Node = { kind?: string; key?: string; points?: readonly (readonly [number, number])[]; children?: readonly Node[]; style?: { fill?: string } };
+  // The area nodes of a scene: one per series and segment.
+  const areas = (scene: Scene): Node[] => {
+    const out: Node[] = [];
+    const walk = (nodes: readonly Node[] | undefined): void => {
+      for (const n of nodes ?? []) {
+        if (n.kind === 'area') out.push(n);
+        walk(n.children);
+      }
+    };
+    walk(scene.nodes as readonly Node[]);
+    return out;
+  };
+  // Where an area's baseline lies: its points are the top edge, then the baseline backwards (y for areaY, x for
+  // areaX); one pixel when the baseline is flat.
+  const baselineOf = (n: Node | undefined, i: 0 | 1): number => {
+    const points = n?.points ?? [];
+    const lower = new Set(points.slice(points.length / 2).map((p) => p[i]));
+    assert.equal(lower.size, 1, `a flat baseline: ${[...lower].join(' ')}`);
+    return [...lower][0] ?? Number.NaN;
+  };
+  const bottom = (n: Node | undefined): number => baselineOf(n, 1);
+  const left = (n: Node | undefined): number => baselineOf(n, 0);
+  const plotBottom = (scene: Scene): number => scene.chart.y + scene.chart.height;
+  const at0 = (scene: Scene): number => scene.scales['y']?.map(0) ?? Number.NaN;
+  const AREA: CardConfig = { data: { t: { history: 'sensor.t' } }, marks: [{ areaY: { x: 't', y: 'v', gradient: [0.5, 0] } }, { lineY: { x: 't', y: 'v' } }] };
+  const temperature = { t: series([18.4, 25.2, 21]) };
+
+  it('does not pull the axis down to 0 and fills to its bottom, with the gradient over the visible area', () => {
+    const scene = sceneOf(builder(AREA, temperature));
+    const [lo, hi] = domainOf(scene, 'y').map(Number);
+    assert.ok(Number(lo) >= 18 && Number(lo) <= 18.4 && Number(hi) >= 25.2, `y domain ${lo}–${hi}`);
+    const [area] = areas(scene);
+    assert.ok(Math.abs(bottom(area) - plotBottom(scene)) < 1e-6, 'the bottom edge is the bottom of the plot');
+    assert.match(String(area?.style?.fill), /^url\(#/);
+    assert.ok(scene.gradients.some((g) => g.id === 'g_m0'));
+  });
+
+  it('fills to the bottom of a configured or expression domain, after nice', () => {
+    for (const domain of [[15, 30], ['= min - 1', '= max + 1'], ['= min - 0.3', null]] as const) {
+      const scene = sceneOf(builder({ ...AREA, scales: { y: { domain } } }, temperature));
+      assert.ok(Math.abs(bottom(areas(scene)[0]) - plotBottom(scene)) < 1e-6, `domain ${domain.join(', ')}: ${domainOf(scene, 'y').join('–')}`);
+    }
+    const niced = sceneOf(builder({ ...AREA, scales: { y: { domain: ['= min - 0.3', null] } } }, temperature));
+    assert.ok(Number(domainOf(niced, 'y')[0]) < 18.1, 'nice moved the bottom below min - 0.3');
+    // Negative values: the bottom of the domain too.
+    const frost = sceneOf(builder(AREA, { t: series([-20, -5, -12]) }));
+    assert.ok(Math.abs(bottom(areas(frost)[0]) - plotBottom(frost)) < 1e-6);
+  });
+
+  it('fills from 0 when the domain holds 0, and keeps an explicit y1 and stacked series', () => {
+    const crossing = sceneOf(builder(AREA, { t: series([-5, 8, 3]) }));
+    assert.ok(Math.abs(bottom(areas(crossing)[0]) - at0(crossing)) < 1e-6, 'from 0, not from the bottom');
+    const fromZero = sceneOf(builder({ ...AREA, scales: { y: { domain: [0, null] } } }, temperature));
+    assert.deepEqual(domainOf(fromZero, 'y')[0], 0);
+    assert.ok(Math.abs(bottom(areas(fromZero)[0]) - plotBottom(fromZero)) < 1e-6);
+    // y1 keeps its meaning: from 20.
+    const band = sceneOf(builder({ data: AREA.data, marks: [{ areaY: { x: 't', y1: '= 20', y2: 'v' } }], scales: { y: { domain: [15, 30], nice: false } } }, temperature));
+    assert.ok(Math.abs(bottom(areas(band)[0]) - (band.scales['y']?.map(20) ?? 0)) < 1e-6);
+    // Two series stack: the second sits on the first, and the axis starts at 0 as before.
+    const two = { r: [...series([1, 2, 3], { series: 'A' }), ...series([4, 5, 6], { series: 'B' })] };
+    const stacked = sceneOf(builder({ data: { r: { history: ['sensor.a', 'sensor.b'] } }, marks: [{ areaY: { x: 't', y: 'v' } }] }, two));
+    assert.deepEqual(domainOf(stacked, 'y'), [0, 10]);
+    const [a, b] = areas(stacked);
+    assert.ok(Math.abs(bottom(a) - at0(stacked)) < 1e-6);
+    const bPoints = b?.points ?? [];
+    assert.deepEqual(bPoints.slice(bPoints.length / 2).map((p) => p[1]).reverse(), (a?.points ?? []).slice(0, 3).map((p) => p[1]), 'B starts at the top of A');
+  });
+
+  it('fills an areaX to the left of the x domain, and an area on a named scale to the bottom of that scale', () => {
+    const rows = { r: [{ y: 0, v: 12 }, { y: 1, v: 15 }, { y: 2, v: 13 }] };
+    const scene = sceneOf(builder({ data: { r: { rows: [] } }, marks: [{ areaX: { x: 'v', y: 'y' } }] }, rows));
+    assert.ok(Number(domainOf(scene, 'x')[0]) >= 10);
+    assert.ok(Math.abs(left(areas(scene)[0]) - scene.chart.x) < 1e-6);
+    const named = sceneOf(builder({
+      data: AREA.data, marks: [{ lineY: { x: 't', y: '= d.v * 10' } }, { areaY: { x: 't', y: 'v', yScale: 'temp' } }],
+      scales: { temp: { channel: 'y', side: 'right', domain: [10, 30] } },
+    }, temperature));
+    assert.ok(Math.abs(bottom(areas(named)[0]) - plotBottom(named)) < 1e-6);
+  });
+});
+
 describe('tooltip', () => {
   it('lists every series at the hovered time with units and Polish numbers', () => {
     const data = { a: series([20.25, 21]), b: series([30, 31]) };

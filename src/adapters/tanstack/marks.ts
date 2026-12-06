@@ -1,6 +1,7 @@
 // `marks:` → TanStack marks. Each entry {markName: options} goes 1:1 to the TanStack function of that name, after
 // the card's own options are applied and removed: rows (`data`, `values`), `curve`, `gradient`, full width / height,
-// automatic series names, `decorative`. "= …" options become channel accessors.
+// automatic series names, `decorative`. "= …" options become channel accessors. A single-series area fills to the
+// bottom of its axis (area-baseline.ts).
 
 import * as tc from '@tanstack/charts';
 import type { AreaXCurve, ChartCurve, ChartGradient, GroupOptions, StackOptions } from '@tanstack/charts';
@@ -17,6 +18,7 @@ import {
 } from '../../domain/config.ts';
 import { dictionary, ownValue } from '../../domain/objects.ts';
 import type { Datasets } from '../../domain/rows.ts';
+import { type AreaFunction, baselineArea } from './area-baseline.ts';
 import { type AnyMark, type CardContext, channel, type CustomMark } from './context.ts';
 import { datasetMeta, type DatasetMeta, emptyMeta, markDatasetKey, markRows, rowAccessor } from './mark-data.ts';
 import { distinctSeries, SERIES_MARKS, type SeriesNamer, seriesNamers } from './series.ts';
@@ -120,10 +122,28 @@ function buildMark(ctx: CardContext, data: Datasets, layers: Layers, autoName: (
   layers.descriptions[id] = describe(ctx, entry, o, { rows, meta, seriesName });
   if (!layers.order.includes(id)) layers.order.push(id);
   const options = markOptions(ctx, o, curve);
-  const mark = custom
-    ? custom(rows, options, { tc, helpers: ctx.helpers, hass: ctx.hass })
-    : (tanstack[name] as YamlMarkFunction)(rows, options);
+  const builtIn = tanstack[name] as YamlMarkFunction;
+  let mark: AnyMark;
+  if (custom) mark = custom(rows, options, { tc, helpers: ctx.helpers, hass: ctx.hass });
+  else if ((name === 'areaY' || name === 'areaX') && fillsToAxis(ctx, name, o, rows)) mark = baselineArea(name, builtIn as AreaFunction, rows, options);
+  else mark = builtIn(rows, options);
   return o.decorative ? decorative(mark) : mark;
+}
+
+// An area without a start (`y1` / `x1`) and without a stack layout whose rows are one series (its `z`, or `color`
+// without a `z`, as TanStack groups them): nothing is stacked on it, so it fills to the bottom of its axis.
+function fillsToAxis(ctx: CardContext, name: 'areaY' | 'areaX', o: MarkOptionsConfig, rows: readonly unknown[]): boolean {
+  const axis = name === 'areaY' ? 'y' : 'x';
+  if (o[`${axis}1`] !== undefined || o.layout !== undefined) return false;
+  const group = rowAccessor(ctx, o.z !== undefined ? o.z : o.color);
+  if (!group) return true;
+  const seen = new Set<unknown>();
+  for (const r of rows) {
+    const g = group(r);
+    seen.add(g instanceof Date ? g.getTime() : g);
+    if (seen.size > 1) return false;
+  }
+  return true;
 }
 
 // What the tooltip needs: the YAML options, the built channels `o` (after full / series), rows and labels.
