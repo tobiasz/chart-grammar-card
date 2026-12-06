@@ -39,20 +39,22 @@ export function markDatasetKey(ctx: CardContext, o: MarkOptionsConfig): string |
 export interface DatasetMeta {
   /** Column labels of wide rows (`names`, else the column), field labels of other datasets without entities. */
   labels: Record<string, string>;
-  /** Column units of wide rows (`units`, else the dataset `unit`, else the entity's unit), or field units. */
+  /** Column units of wide rows (`units`, else the dataset `unit`, else the entity's unit), or field units (`units`). */
   units: Record<string, string | undefined>;
-  /** Unit of the values of other rows: the dataset `unit`, else the entity's (not for an attribute). */
+  /** Unit of the values (`v`) of other rows: the dataset `unit`, else the entity's (not for an attribute). */
   unit: string | undefined;
+  /** The dataset's own `unit`: the unit of its other fields (those a pipeline adds), which are not the entity's. */
+  datasetUnit: string | undefined;
 }
 
 export function emptyMeta(): DatasetMeta {
-  return { labels: dictionary(), units: dictionary(), unit: undefined };
+  return { labels: dictionary(), units: dictionary(), unit: undefined, datasetUnit: undefined };
 }
 
 export function datasetMeta(ctx: CardContext, key: string): DatasetMeta {
   const dataset = ownValue(ctx.config.data, key) || {};
   const source = dataset.history || dataset.statistics;
-  const meta: DatasetMeta = { ...emptyMeta(), unit: dataset.unit };
+  const meta: DatasetMeta = { ...emptyMeta(), unit: dataset.unit, datasetUnit: dataset.unit };
   if (!source) {
     // Lists, forecasts, states, derived and literal rows: labels and units by field, as configured.
     for (const [field, label] of Object.entries(dataset.names || {})) meta.labels[field] = label;
@@ -71,6 +73,7 @@ export function datasetMeta(ctx: CardContext, key: string): DatasetMeta {
   } else {
     const entity = list[0];
     meta.unit = dataset.unit ?? (dataset.attribute || entity === undefined ? undefined : ctx.entities.unit(entity));
+    for (const [field, unit] of Object.entries(dataset.units || {})) meta.units[field] = unit;
   }
   return meta;
 }

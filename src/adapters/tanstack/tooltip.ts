@@ -233,11 +233,39 @@ function customLine(desc: MarkDescription, code: string): (d: unknown, p: Toolti
   return f;
 }
 
-// The line of a point of a mark the card built: "label: value unit", a custom line, or nothing.
-function markLine(ctx: CardContext, desc: MarkDescription, p: TooltipPoint): string | null {
-  if (desc.tip === false) return null;
-  const d = p.datum;
-  if (typeof desc.tip === 'string') return String(customLine(desc, desc.tip)(d, p, ctx.hass, ctx.num));
+/** What a point of a mark the card built shows: one line of its tooltip, one cell of the table view. */
+export interface PointPart {
+  /** The line's label ("humidity", "Living room"), or null for a value alone. */
+  label: string | null;
+  /** The field the value comes from; null for a channel expression or the point's position. */
+  field: string | null;
+  /** The value; null or undefined for none (a gap), an object for none either. */
+  value: unknown;
+  /**
+   * The mark's `unit`, else the dataset's unit of the field (`units`, a column's entity), else for `v` the dataset's
+   * `unit` or the entity's, for any other field (one a pipeline adds) the dataset's `unit` only.
+   */
+  unit: string | undefined;
+  /** Decimals: the mark's `precision` (per series or label), default 1. */
+  precision: unknown;
+}
+
+/** Where a point is, for values without a field: the hovered point's position (tooltips) or none (rows). */
+export type PointPosition = Pick<TooltipPoint, 'xValue' | 'yValue' | 'group' | 'groupLabel'>;
+
+// The unit of a value of `field` in a mark (see PointPart.unit).
+function partUnit(desc: MarkDescription, field: string | null | undefined): string | undefined {
+  const { meta } = desc;
+  return desc.unit ?? (field != null ? meta.units[field] : undefined) ?? (field === 'v' ? meta.unit : meta.datasetUnit);
+}
+
+/**
+ * The parts a datum of `desc` shows: both ends of a difference, else its value (a cell's or rect's color field,
+ * else the value channel `y` / `y2`, or `x` / `x2` for X marks), labelled by its series; a missing value is a part
+ * too (see hasValue). `p` is the hovered point: without a field the value is its position, without a series its
+ * group; without `p` (rows of the table view) the channels are read from the datum.
+ */
+export function pointParts(desc: MarkDescription, d: unknown, p: PointPosition | null): PointPart[] {
   const { o, meta } = desc;
   const series = fieldValue(d, 'series');
   // `precision: {bought: 0, sold: 2}`: decimals per series (by `series` or label).
@@ -245,23 +273,21 @@ function markLine(ctx: CardContext, desc: MarkDescription, p: TooltipPoint): str
     ? ownValue(desc.precision, d ? series : d) ?? ownValue(desc.precision, desc.label) ?? 1
     : desc.precision ?? 1;
   const fields = (names: readonly string[]): string[] => names.filter((n) => fieldName(o[n]));
-  const withUnit = (field: string | null | undefined, v: unknown): string => {
-    const unit = desc.unit ?? (field != null ? meta.units[field] : undefined) ?? meta.unit;
-    return ctx.fmt.withUnit(ctx.num(v, precision), unit);
-  };
   if (desc.name === 'differenceY' || desc.name === 'differenceX') {
     const ends = desc.name === 'differenceY' ? ['y2', 'y1'] : ['x2', 'x1'];
     return fields(ends).map((n) => {
       const f = String(o[n]);
-      return `${meta.labels[f] || f}: ${withUnit(f, fieldValue(d, f))}`;
-    }).join('\n');
+      return { label: meta.labels[f] || f, field: f, value: fieldValue(d, f), unit: partUnit(desc, f), precision };
+    });
   }
   const axis = desc.name.endsWith('X') ? 'x' : 'y';
   const valueChannel = fields([axis, `${axis}2`])[0];
   const colorField = (desc.name === 'cell' || desc.name === 'rect') ? fieldName(o.color) : null;
-  const field = colorField || (valueChannel ? String(o[valueChannel]) : undefined);
-  const v = field ? (d ? fieldValue(d, field) : d) : axis === 'x' ? p.xValue : p.yValue;
-  if (v == null || typeof v === 'object') return null;
+  const field = colorField || (valueChannel ? String(o[valueChannel]) : null);
+  let v: unknown;
+  if (field) v = d ? fieldValue(d, field) : d;
+  else if (p) v = axis === 'x' ? p.xValue : p.yValue;
+  else v = (axis === 'x' ? desc.x : desc.y)?.(d);
   const rowSeries = d && series != null && series !== '' ? series : undefined;
   let label: unknown;
   if (desc.seriesName) label = desc.seriesName(d);
@@ -269,7 +295,28 @@ function markLine(ctx: CardContext, desc: MarkDescription, p: TooltipPoint): str
   else if (desc.label != null) {
     label = desc.several && rowSeries !== undefined ? `${String(desc.label)} · ${String(rowSeries)}` : desc.label;
   }
-  else label = rowSeries ?? (field && meta.labels[field]) ?? (p.group != null ? p.groupLabel : undefined);
-  const value = typeof v === 'number' ? withUnit(field, v) : String(v);
-  return label != null && label !== '' && String(label) !== 'null' ? `${String(label)}: ${value}` : value;
+  else label = rowSeries ?? (field && meta.labels[field]) ?? (p && p.group != null ? p.groupLabel : undefined);
+  const text = label != null && label !== '' && String(label) !== 'null' ? String(label) : null;
+  return [{ label: text, field, value: v, unit: partUnit(desc, field), precision }];
+}
+
+/** A part's value is one to show: a number or a text (not a gap, not an object). */
+export function hasValue(part: PointPart): boolean {
+  return part.value != null && typeof part.value !== 'object';
+}
+
+// The line of a point of a mark the card built: "label: value unit", a custom line, or nothing.
+function markLine(ctx: CardContext, desc: MarkDescription, p: TooltipPoint): string | null {
+  if (desc.tip === false) return null;
+  const d = p.datum;
+  if (typeof desc.tip === 'string') return String(customLine(desc, desc.tip)(d, p, ctx.hass, ctx.num));
+  const all = pointParts(desc, d, p);
+  // Both ends of a difference ("–" for a missing one); another mark's point only with a value.
+  const parts = desc.name === 'differenceY' || desc.name === 'differenceX' ? all : all.filter(hasValue);
+  if (!parts.length) return null;
+  return parts.map(({ label, value, unit, precision }) => {
+    // Difference ends without a value read "–"; other values that are not numbers as they are ("on").
+    const text = typeof value === 'string' || typeof value === 'boolean' ? String(value) : ctx.fmt.withUnit(ctx.num(value, precision), unit);
+    return label !== null ? `${label}: ${text}` : text;
+  }).join('\n');
 }

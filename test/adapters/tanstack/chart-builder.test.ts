@@ -637,3 +637,21 @@ describe('lists, forecasts and derived datasets on the chart', () => {
     assert.equal(domainOf(scene, 'x').length, 24);
   });
 });
+
+describe('tooltip units', () => {
+  const lines = (config: CardConfig, data: Datasets): string => tooltipAt(builder(config, data), data, at(0));
+  const temperature = (marks: CardConfig['marks']): CardConfig => ({ data: { t: { history: 'sensor.t' } }, marks });
+
+  it('the entity unit is the unit of `v` only; fields a pipeline adds show the mark or dataset unit', () => {
+    const data = { t: series([20], { share: 0.5, avg: 19 }) };
+    assert.equal(lines(temperature([{ lineY: { x: 't', y: 'v', label: 'v' } }]), data), '00:00\nv: 20 °C');
+    assert.equal(lines(temperature([{ lineY: { x: 't', y: 'share', label: 'udział' } }]), data), '00:00\nudział: 0,5');
+    assert.equal(lines(temperature([{ lineY: { x: 't', y: 'avg', label: 'średnia', unit: '°C' } }]), data), '00:00\nśrednia: 19 °C');
+    const withUnits: CardConfig = { data: { t: { history: 'sensor.t', units: { avg: 'K' } } }, marks: [{ lineY: { x: 't', y: 'avg', label: 'średnia' } }] };
+    assert.equal(lines(withUnits, data), '00:00\nśrednia: 19 K');
+    const datasetUnit: CardConfig = { data: { t: { history: 'sensor.t', unit: 'kW' } }, marks: [{ lineY: { x: 't', y: 'share', label: 'udział' } }] };
+    assert.equal(lines(datasetUnit, data), '00:00\nudział: 0,5 kW');
+    const expression = temperature([{ lineY: { x: 't', y: '= d.v * 2', label: 'x' } }]);
+    assert.equal(lines(expression, data), '00:00\nx: 40');
+  });
+});
