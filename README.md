@@ -94,6 +94,7 @@ span: 24h                         # window ending now (s, min, h, d, w, mo, y); 
 # span: {length: 1y, end: month}                 # the 12 months up to the end of this one
 height: 200                       # chart height in px; default 180
 refresh: 5min                     # data refresh; default 5 min, at least 10 s; false = only on load and reconnect
+live: true                        # redraw when an entity changes (default); false = only on refresh
 header:                           # live states above the chart
   - {entity: sensor.house_power, name: now, precision: 1, unit: kW, transform: "v / 1000"}
 data:                             # datasets
@@ -164,6 +165,23 @@ slot for every local day, month or year the window touches (`span: {length: 14d,
 from the row's time on the axis: with `offset: -1y`, last year's January sits in this year's January slot. `rows`,
 `values` and literal data keep their own values (first-seen order, numbers ascending).
 
+### Live updates
+
+The card fetches history and statistics when it loads, every `refresh` (default 5 min) and when the connection comes
+back. In between it follows Home Assistant, as apexcharts-card does, without a query:
+
+- A `history` dataset without `offset`: every new state of its entities (at its `last_updated`) is appended to the
+  history the card fetched, and the chart is redrawn at most once per 10 s, the changes in between together. The
+  window moves on to now, and the states before its start are dropped, so a card open for days keeps one window of
+  history. A state the card has already, or a change of nothing a dataset reads (an attribute of a state dataset),
+  adds no point.
+- A `state:` dataset is redrawn from the new state at most once per 10 s, a `list:` dataset from the new list at
+  most once per 30 s.
+- Not live: `statistics` (the recorder compiles them every 5 minutes; periods that ended before the moving window
+  are dropped), datasets with an `offset` (their data ends before now), until the next `refresh`. Forecasts arrive
+  by subscription anyway.
+- `live: false` turns this off: the chart changes only on a refresh (and with a new forecast).
+
 ### Lists in attributes (`list:`)
 
 Many integrations keep a list in an entity's attributes: day-ahead prices (`raw_today` / `raw_tomorrow` of Nordpool),
@@ -196,7 +214,8 @@ marks:
   window. Lists are not cut at now: the window may reach into the future, e.g. `span: {length: 48h, start: day}`
   (today and tomorrow) or `span: {length: 48h, offset: +24h}` (24 h back and 24 h ahead). The "now" line is a rule
   over `range.now`: `ruleX: {values: "= [new Date(range.now)]"}`.
-- When the entity changes in Home Assistant, the card redraws from the new list within 30 s, without a history query.
+- When the entity changes in Home Assistant, the card redraws from the new list within 30 s, without a history query
+  (see [Live updates](#live-updates)).
 
 ### Weather forecasts (`forecast:`)
 
@@ -245,8 +264,8 @@ marks:
 - `t` is now, not `last_changed`: a current state holds now, while it may have last changed days ago, outside the
   window, which would drop the row or put this month's value on an old day. Map `fields: {t: last_changed}` for
   that time instead. A window that ended before now (`span: {…, offset: -1d}`) has no state rows.
-- The tooltip shows `v` in the entity's unit. When the entity changes, the card redraws from its new state, without a
-  query.
+- The tooltip shows `v` in the entity's unit. When the entity changes, the card redraws from its new state within
+  10 s, without a query (see [Live updates](#live-updates)).
 
 ### Pipelines (`pipeline:`)
 

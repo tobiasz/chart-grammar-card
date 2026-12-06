@@ -5,9 +5,13 @@
 // - Data is fetched on the first hass, on every setConfig, on the refresh timer, when the websocket connection
 //   comes back and on reattachment when the data is older than the refresh interval. One fetch runs at a time:
 //   a request made while a fetch runs makes that fetch's result stale, and the fetch runs again afterwards.
-// - Lists and forecasts change without a fetch. The recorder's answers of the last fetch are kept, so the rows
-//   are rebuilt from them, without a query: at once on every forecast, and when an entity of a `list:` dataset
-//   changes in hass.states, at most once per LIST_REBUILD_INTERVAL (changes in between are coalesced).
+// - Lists, current states, forecasts and live history change without a fetch. The recorder's answers of the last
+//   fetch are kept, so the rows are rebuilt from them, without a query: at once on every forecast; when an entity of
+//   a `history:` (without an offset) or `state:` dataset changes in hass.states, at most once per
+//   LIVE_REBUILD_INTERVAL, and for a `list:` entity once per LIST_REBUILD_INTERVAL (changes in between are
+//   coalesced). Every new state of a history entity is kept until the rebuild (or a fetch that settles after it)
+//   appends it to the kept history (advanceRecorded), which moves the window on to now. `live: false` turns these
+//   entity rebuilds off.
 // - Forecast subscriptions (one per entity and type) run while the element is attached and the connection is up:
 //   they follow setConfig, end on detach and start again on reattachment and when the connection comes back.
 // - The chart host (mountChart: document listeners, a ResizeObserver) and the timer live only while the element
@@ -18,12 +22,14 @@
 
 import { type ChartHost, mountChart } from '@tanstack/charts';
 import { ForecastFeed } from '../application/forecasts.ts';
-import { buildDatasets, fetchRecorded, type Recorded } from '../application/load-datasets.ts';
+import { advanceRecorded, buildDatasets, fetchRecorded, type LiveState, type Recorded } from '../application/load-datasets.ts';
 import { createFormatter } from '../adapters/format.ts';
 import { type Hass, homeAssistantEntities, homeAssistantForecasts, homeAssistantHistory } from '../adapters/home-assistant.ts';
 import { ChartBuilder } from '../adapters/tanstack/chart-builder.ts';
 import { tanstackTransforms } from '../adapters/tanstack/transforms.ts';
-import { type CardConfig, type ForecastKey, forecastKeys, listEntities, parseCardConfig, stateEntities } from '../domain/config.ts';
+import {
+  type CardConfig, type ForecastKey, forecastKeys, listEntities, liveHistory, parseCardConfig, stateEntities,
+} from '../domain/config.ts';
 import { ownValue } from '../domain/objects.ts';
 import type { Datasets } from '../domain/rows.ts';
 import { type ChartWindow, chartWindow, parseDuration } from '../domain/time.ts';
@@ -39,6 +45,8 @@ const MIN_REFRESH = 10e3;
 const DEFAULT_HEIGHT = 180;
 // Rebuilds after a list entity changed: at most one per 30 s (a sensor may update its attributes often).
 const LIST_REBUILD_INTERVAL = 30e3;
+// Rebuilds after a history or state entity changed: at most one per 10 s (a power sensor may change every second).
+const LIVE_REBUILD_INTERVAL = 10e3;
 
 export class ChartGrammarCard extends HTMLElement {
   /** Custom marks by name, read on every draw (index.ts points it at window.chartGrammarCard.marks). */
@@ -57,9 +65,16 @@ export class ChartGrammarCard extends HTMLElement {
   /** The failure of a forecast subscription, shown until the next one arrives. */
   _forecastError: unknown = null;
   readonly _forecasts = new ForecastFeed(() => this._forecastArrived(), (e, key) => this._forecastFailed(e, key));
-  /** Entities of `list:` and `state:` datasets: a change of one rebuilds the rows. */
+  /** Entities of `list:` datasets: a change of one rebuilds the rows (LIST_REBUILD_INTERVAL). */
   _listEntities: readonly string[] = [];
+  /** Entities of `state:` datasets and of history datasets without an offset (LIVE_REBUILD_INTERVAL). */
+  _stateEntities: readonly string[] = [];
+  _historyEntities: readonly string[] = [];
+  /** New states of history entities since the last rebuild, oldest first. */
+  _liveStates: LiveState[] = [];
   _rebuildTimer: ReturnType<typeof setTimeout> | null = null;
+  /** When the pending rebuild runs. */
+  _rebuildAt = 0;
   /** When rows were last built (fetch or rebuild). */
   _builtAt = 0;
   /** Data requests so far; a fetch whose number is not the latest is stale. */
@@ -89,7 +104,11 @@ export class ChartGrammarCard extends HTMLElement {
     this._fetchedAt = 0;
     this._fetchError = null;
     this._forecastError = null;
-    this._listEntities = [...new Set([...listEntities(config.data), ...stateEntities(config.data)])];
+    const live = config.live !== false;
+    this._listEntities = live ? listEntities(config.data) : [];
+    this._stateEntities = live ? stateEntities(config.data) : [];
+    this._historyEntities = live ? [...liveHistory(config.data).keys()] : [];
+    this._liveStates = [];
     this._build(config);
     this._header?.render(this._hass);
     this._syncForecasts();
@@ -104,7 +123,7 @@ export class ChartGrammarCard extends HTMLElement {
       this._syncForecasts();
       void this._refresh();
     } else if (previous.connected === false && hass.connected !== false) this._reconnected();
-    else if (this._listEntities.some((e) => ownValue(previous.states, e) !== ownValue(hass.states, e))) this._scheduleRebuild();
+    else this._entitiesChanged(previous, hass);
     this._header?.render(hass);
     // Theme switch (or dark mode): colors come from CSS variables, so draw again. Checked when the frame runs:
     // a setConfig in between drops the chart and its rows, and the next fetch draws with the new theme anyway.
@@ -196,29 +215,67 @@ export class ChartGrammarCard extends HTMLElement {
     this._showError(this._forecastError);
   }
 
-  // A list entity changed: rebuild from the kept answers, at once unless the last build is less than
-  // LIST_REBUILD_INTERVAL ago; later changes until then join the pending rebuild.
-  _scheduleRebuild(): void {
-    if (this._rebuildTimer !== null) return;
-    const wait = Math.max(0, this._builtAt + LIST_REBUILD_INTERVAL - Date.now());
+  // Home Assistant replaces the state object of an entity that changed: keep the new states of history entities and
+  // schedule a rebuild for them, for state entities and for list entities.
+  _entitiesChanged(previous: Hass, hass: Hass): void {
+    const changed = (e: string): boolean => ownValue(previous.states, e) !== ownValue(hass.states, e);
+    const history = this._historyEntities.filter(changed);
+    // Without kept answers and without a fetch running, the next fetch has these states anyway.
+    if (history.length && (this._recorded || this._loading)) {
+      const entities = homeAssistantEntities(hass);
+      for (const entity of history) {
+        const st = entities.state(entity);
+        if (st) this._liveStates.push({ entity, state: { time: Number.isFinite(st.lastUpdated) ? st.lastUpdated : Date.now(), state: st.state, attributes: st.attributes } });
+      }
+    }
+    if (history.length || this._stateEntities.some(changed)) this._scheduleRebuild(LIVE_REBUILD_INTERVAL);
+    else if (this._listEntities.some(changed)) this._scheduleRebuild(LIST_REBUILD_INTERVAL);
+  }
+
+  // Rebuild from the kept answers, at once unless the last build is less than `interval` ago; later changes until
+  // then join the pending rebuild, which a change with a shorter interval brings forward.
+  _scheduleRebuild(interval: number): void {
+    const at = Math.max(Date.now(), this._builtAt + interval);
+    if (this._rebuildTimer !== null) {
+      if (this._rebuildAt <= at) return;
+      clearTimeout(this._rebuildTimer);
+    }
+    this._rebuildAt = at;
     this._rebuildTimer = setTimeout(() => {
       this._rebuildTimer = null;
       this._rebuild();
-    }, wait);
+    }, at - Date.now());
   }
 
-  // Rows again from the last fetch's answers and the current lists and forecasts, without a query. Not while a
-  // fetch runs: it builds from them when it settles.
+  // Rows again from the last fetch's answers and the current lists, states and forecasts, without a query; with
+  // live updates, the answers moved on to the window at now with the new history states. Not while a fetch runs:
+  // it builds from them when it settles.
   _rebuild(): void {
     const config = this._config;
-    const recorded = this._recorded;
-    if (this._loading || !config || !recorded) return;
+    if (this._loading || !config || !this._recorded) return;
     try {
-      this._data = this._buildData(config, recorded);
+      if (config.live !== false) {
+        this._recorded = this._advance(config, this._recorded);
+        this._range = this._recorded.window;
+      }
+      this._data = this._buildData(config, this._recorded);
       this._render();
     } catch (e) {
       this._showError(e);
     }
+  }
+
+  // The answers moved on to the window at now (or at the newest state seen, should Home Assistant's clock be
+  // ahead), with the history states seen since appended.
+  _advance(config: CardConfig, recorded: Recorded): Recorded {
+    const states = this._liveStates.splice(0);
+    const now = states.reduce((t, s) => Math.max(t, s.state.time), Date.now());
+    return advanceRecorded(config.data, recorded, chartWindow(config, now), states);
+  }
+
+  _cancelRebuild(): void {
+    if (this._rebuildTimer !== null) clearTimeout(this._rebuildTimer);
+    this._rebuildTimer = null;
   }
 
   _buildData(config: CardConfig, recorded: Recorded): Datasets {
@@ -285,13 +342,16 @@ export class ChartGrammarCard extends HTMLElement {
     const hass = this._hass;
     if (!config || !hass) return;
     try {
-      const range = chartWindow(config);
-      const recorded = await fetchRecorded(config.data, range, homeAssistantHistory(hass));
+      let recorded = await fetchRecorded(config.data, chartWindow(config), homeAssistantHistory(hass));
       if (id !== this._request) return; // superseded (setConfig, reconnect): _fetchLatest runs again
-      // Built now, with the lists and forecasts as they are after the query.
+      // History states seen while the query ran: the ones newer than its answer are appended.
+      if (this._liveStates.length) recorded = this._advance(config, recorded);
+      // Built now, with the lists, states and forecasts as they are after the query: a pending rebuild has nothing
+      // left to do.
       const data = this._buildData(config, recorded);
+      this._cancelRebuild();
       this._recorded = recorded;
-      this._range = range;
+      this._range = recorded.window;
       this._data = data;
       this._fetchedAt = Date.now();
       this._fetchError = null;
@@ -299,6 +359,7 @@ export class ChartGrammarCard extends HTMLElement {
     } catch (e) {
       if (id !== this._request) return;
       this._fetchError = e;
+      if (!this._recorded) this._liveStates = [];
       this._showError(e);
     }
   }

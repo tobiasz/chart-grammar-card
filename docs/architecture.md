@@ -30,7 +30,8 @@ src/
   `fetchRecorded` asks the recorder (one history query per offset, statistics per dataset, all in parallel) and
   `buildDatasets` turns its answers, the current list attributes and states and the latest forecasts into rows per
   dataset (dataset `span` and `offset`; long and wide rows; `filter`, then the pipeline; derived datasets in
-  dependency order). `pipeline.ts` runs a dataset's steps; `forecasts.ts` (`ForecastFeed`) keeps one forecast subscription
+  dependency order); `advanceRecorded` moves the kept answers on to a later window with the new states of live
+  history entities (appended, deduplicated, trimmed to the window). `pipeline.ts` runs a dataset's steps; `forecasts.ts` (`ForecastFeed`) keeps one forecast subscription
   per entity and type and the latest forecast of each. They talk to the outside only through `ports.ts`:
   `HistorySource` (recorded states, statistics periods), `EntityInfo` (names, units, current attributes and states),
   `ForecastSource` (forecast subscriptions) and `TransformRunner` (one pipeline step), in decoded shapes, not
@@ -46,7 +47,7 @@ src/
   `context.ts` holds what every part reads and the two named loose boundaries (`AnyMark`, `asTanStackOptions`).
 - **ui**: `card.ts` is the element's lifecycle (config, hass updates, one fetch at a time, refresh timer, forecast
   subscriptions while attached and connected, rebuilds from the kept recorder answers when a forecast arrives or a
-  list entity changes, chart host); `header.ts`, `styles.ts`, `theme.ts` and `error-text.ts` are its parts. The
+  history, state or list entity changes, throttled, with live history states appended, chart host); `header.ts`, `styles.ts`, `theme.ts` and `error-text.ts` are its parts. The
   card composes the layers: it loads datasets with the Home Assistant ports and the TanStack transform runner and
   hands the rows to `ChartBuilder`.
 
@@ -85,7 +86,8 @@ implements. Adapters never import the UI. `test/architecture.test.ts` checks thi
 
 `test/` mirrors `src/`: `domain/`, `application/` (through the Home Assistant adapter over a fake websocket),
 `adapters/` (the forecast subscription races, every pipeline transform on TanStack), `ui/` (the element in a
-minimal DOM, `test/fixtures/dom.ts`, with a recording chart host: fetches, forecast subscriptions, list rebuilds),
+minimal DOM, `test/fixtures/dom.ts`, with a recording chart host: fetches, forecast subscriptions, list rebuilds,
+live history),
 `examples.test.ts` (every card in `examples/`, README.md and MIGRATION.md against the fake Home Assistant in
 `test/fixtures/fake-hass.js`, which stays JavaScript for the demo page) and `dist.test.ts` (the built bundle in
 the same DOM). `npm test` runs them in three time zones.

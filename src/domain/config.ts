@@ -7,7 +7,9 @@
 // go to TanStack Charts unchanged.
 
 import { isRecord, ownValue } from './objects.ts';
-import { type CalendarDuration, calendarDuration, DAY, HOUR, MINUTE, type PeriodUnit, WEEK } from './time.ts';
+import {
+  type CalendarDuration, calendarDuration, calendarOffset, DAY, HOUR, isNoDuration, MINUTE, type PeriodUnit, WEEK,
+} from './time.ts';
 
 /**
  * "15min", "24h", "7d", "12mo", "1y": a number and one of s, min (or m, minutes), h, d, w, mo (calendar months), y
@@ -307,6 +309,8 @@ export interface CardConfig {
   height?: number;
   /** Data refresh interval; false: only on load and reconnect. */
   refresh?: Duration | false;
+  /** false: entity changes do not redraw the chart (history, `state:` and `list:` datasets wait for a refresh). */
+  live?: boolean;
   header?: readonly HeaderItemConfig[];
   data?: Readonly<Record<string, DatasetConfig>>;
   marks?: readonly MarkEntry[];
@@ -463,6 +467,11 @@ const PERIOD_STEP: Readonly<Record<StatisticsPeriod, CalendarDuration>> = {
   week: { months: 0, ms: WEEK }, month: { months: 1, ms: 0 },
 };
 
+/** The length of a statistics period (default hour). */
+export function periodStep(period: StatisticsPeriod | undefined): CalendarDuration {
+  return ownValue(PERIOD_STEP, period ?? 'hour') ?? PERIOD_STEP.hour;
+}
+
 /**
  * The time between a dataset's rows when it is fixed (on the calendar): its `resample` bucket, its statistics
  * period, or that of the dataset it derives from; null otherwise (raw history, lists).
@@ -475,7 +484,7 @@ export function rowStep(datasets: CardConfig['data'], key: string): CalendarDura
     if (!dataset) return null;
     const kind = sourceOf(dataset);
     if (dataset.resample && kind !== 'from') return resampleOptions(dataset.resample).step;
-    if (kind === 'statistics') return PERIOD_STEP[dataset.period ?? 'hour'] ?? null;
+    if (kind === 'statistics') return periodStep(dataset.period);
     k = kind === 'from' ? dataset.from : undefined;
   }
   return null;
@@ -485,6 +494,24 @@ export function rowStep(datasets: CardConfig['data'], key: string): CalendarDura
 export function listEntities(datasets: CardConfig['data']): string[] {
   const all = Object.values(datasets || {}).flatMap((d) => (d?.list !== undefined ? entitiesOf(d.list).list : []));
   return [...new Set(all)];
+}
+
+/**
+ * What history datasets without an offset read of each entity: its state (null) and attributes by name. These are
+ * the entities whose new states a live update appends to the recorded history (with an offset, a dataset's data
+ * ends before now).
+ */
+export function liveHistory(datasets: CardConfig['data']): Map<string, Set<string | null>> {
+  const reads = new Map<string, Set<string | null>>();
+  for (const d of Object.values(datasets || {})) {
+    if (!d?.history || sourceOf(d) !== 'history' || !isNoDuration(calendarOffset(d.offset))) continue;
+    for (const entity of entitiesOf(d.history).list) {
+      const set = reads.get(entity) ?? new Set<string | null>();
+      set.add(historyAttribute(d) ?? null);
+      reads.set(entity, set);
+    }
+  }
+  return reads;
 }
 
 /** Entities whose current state `state:` datasets read (the card redraws when one of them changes). */

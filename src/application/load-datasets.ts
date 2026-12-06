@@ -21,17 +21,17 @@
 
 import {
   attributesOf, type DatasetConfig, datasetOrder, type EntitySource, entitiesOf, type ForecastType, forecastType,
-  historyAttribute, intervalStates, resampleOptions, sourceOf, transformOf,
+  historyAttribute, intervalStates, liveHistory, periodStep, resampleOptions, sourceOf, transformOf,
 } from '../domain/config.ts';
 import { compileRowFilter, compileValueTransform, type TransformRow } from '../domain/expression.ts';
 import { intervalsOf } from '../domain/intervals.ts';
 import { attributeItems, compileFields, type FieldsConfig, type Item, itemRows } from '../domain/lists.ts';
-import { hasOwn, isRecord, ownValue, setOwn } from '../domain/objects.ts';
+import { dictionary, hasOwn, isRecord, ownValue, setOwn } from '../domain/objects.ts';
 import { resample } from '../domain/resample.ts';
 import { type DateLabels, type Datasets, numberOrNull, type Row, sharedDates, valueRows, wideRows } from '../domain/rows.ts';
 import { holdLastState, numericPoints, type Point, statesFrom, type TimedState } from '../domain/states.ts';
 import {
-  addCalendar, type CalendarDuration, calendarDuration, calendarOffset, type ChartWindow, durationKey,
+  addCalendar, type CalendarDuration, calendarDuration, calendarOffset, type ChartWindow, durationKey, NO_DURATION,
 } from '../domain/time.ts';
 import { runPipeline } from './pipeline.ts';
 import type { EntityInfo, ForecastItem, HistorySource, RecordedState, StatisticPoint, TransformRunner } from './ports.ts';
@@ -139,6 +139,69 @@ export function buildDatasets(datasets: DatasetsConfig, recorded: Recorded, deps
   const out: Datasets = {};
   for (const key of planned.keys()) out[key] = built.get(key) ?? [];
   return out;
+}
+
+/** A new state of an entity that history datasets read, seen after the recorder answered (a live update). */
+export interface LiveState {
+  entity: string;
+  state: RecordedState;
+}
+
+/**
+ * The recorder's answers moved on to a later `window` of the same config, without a query: the new `states` of the
+ * entities history datasets without an offset read are appended to their history (a state no newer than the last
+ * one recorded, or with nothing a dataset reads changed, adds nothing), and states before the window start are
+ * dropped, except the state at the start, so the kept history does not grow. Datasets with an offset and
+ * statistics keep their answers (their data ends before now) until the next fetch; buildDatasets drops statistics
+ * periods that ended before the window.
+ */
+export function advanceRecorded(datasets: DatasetsConfig, recorded: Recorded, window: ChartWindow, states: readonly LiveState[]): Recorded {
+  const key = durationKey(NO_DURATION);
+  const reads = liveHistory(datasets);
+  const before = recorded.histories.get(key) ?? {};
+  const added = new Map<string, RecordedState[]>();
+  for (const { entity, state } of states) {
+    const read = reads.get(entity);
+    if (!read || !Number.isFinite(state.time)) continue;
+    const own = added.get(entity) ?? [];
+    const last = own.at(-1) ?? ownValue(before, entity)?.at(-1);
+    if (last && (state.time <= last.time || !readChanged(last, state, read))) continue;
+    own.push(state);
+    added.set(entity, own);
+  }
+  const answer: Record<string, readonly RecordedState[]> = dictionary();
+  for (const entity of new Set([...Object.keys(before), ...added.keys()])) {
+    const kept = fromStart(ownValue(before, entity) ?? [], window.start);
+    const more = added.get(entity);
+    answer[entity] = more ? [...kept, ...more] : kept;
+  }
+  const histories = new Map(recorded.histories);
+  if (reads.size || histories.has(key)) histories.set(key, answer);
+  return { window, histories, statistics: recorded.statistics };
+}
+
+// True when the state, or an attribute a dataset reads (`read`: null for the state), differs from the last one.
+function readChanged(last: RecordedState, next: RecordedState, read: ReadonlySet<string | null>): boolean {
+  for (const name of read) {
+    const a = name === null ? last.state : ownValue(last.attributes, name);
+    const b = name === null ? next.state : ownValue(next.attributes, name);
+    if (name === null ? String(a) !== String(b) : !sameValue(a, b)) return true;
+  }
+  return false;
+}
+
+// Attribute values compare by content: Home Assistant sends new objects with every state.
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+// The states from the one holding at `start` on (sorted by time); the list itself when it starts there.
+function fromStart(list: readonly RecordedState[], start: number): readonly RecordedState[] {
+  let first = 0;
+  while (first + 1 < list.length && (list[first + 1]?.time ?? Number.POSITIVE_INFINITY) <= start) first += 1;
+  return first ? list.slice(first) : list;
 }
 
 /** Fetches and builds every dataset of `datasets` for `window`. */
@@ -280,13 +343,15 @@ function statisticsRows(
   if (!answer) return [];
   const series = seriesNamer(dataset, deps.entities);
   const transformFor = transforms(dataset);
-  // Periods on the axis with a finite value; null from `transform` drops the period.
+  const step = periodStep(dataset.period);
+  // Periods on the axis with a finite value; null from `transform` drops the period, and so does a period that
+  // ended before the window (after a live update moved the window on).
   const points = (entity: string, column?: string): Point[] => {
     const transform = transformFor(column);
     const out: Point[] = [];
     for (const p of ownValue(answer, entity) ?? []) {
       const t = w.toAxis(p.start);
-      if (!Number.isFinite(t) || !isFiniteNumber(p.value)) continue;
+      if (!Number.isFinite(t) || !isFiniteNumber(p.value) || w.toAxis(addCalendar(p.start, step)) <= w.start) continue;
       const v = transform ? numberOrNull(transform(p.value, { entity })) : p.value;
       if (v !== null) out.push([t, v]);
     }

@@ -50,7 +50,7 @@ colors, units and header states. README.md describes the target format; read it 
    - Order inside a dataset: `transform`, then `resample`, then `filter`, then `pipeline`.
 5. **Leave styling to the card.** Drop options the theme handles: `toolbar`, `zoom`, `animations`, grid and axis
    colors (`grid.*`, `foreColor`, `labels.style`), `tooltip.theme`, `legend.labels.colors`, `datetimeUTC`, `locale`,
-   `hours_12`, `cache`.
+   `hours_12`, `cache`, `update_delay` (new states are appended as Home Assistant sends them).
 6. **A color is a constant, not a field.** `stroke` and `fill` take a color (`'#f97316'`) or an expression `"= …"`,
    never a field name. To put a mark in the legend, give it no `stroke`/`fill` but a `label` (the card assigns it to
    the color scale under that label; this applies to `lineY` and `areaY` too, also with a single-entity dataset), and
@@ -68,7 +68,8 @@ colors, units and header states. README.md describes the target format; read it 
 | `graph_span: 30d` + `span: {end: day}` | `span: {length: 30d, end: day}` (`end`: `hour`, `day`, `week`, `month`, `year`) |
 | `graph_span: 24h` + `span: {start: day}` | `span: {length: 24h, start: day}` |
 | `span.offset: -1d` | `span: {length: …, start/end: …, offset: -1d}` (shifts the whole window) |
-| `update_interval: 1min` | `refresh: 1min` (at least 10 s) |
+| no `update_interval` (redraws on every state change) | nothing: the card redraws when an entity changes (live updates, at most every 10 s) and fetches again every 5 min |
+| `update_interval: 1min` (redraws only then) | `refresh: 1min` (at least 10 s) and `live: false` |
 | `header.title` / `name`, `icon` | `name`, `icon` |
 | `header.show_states` + series with `show.in_header` | a `header:` list (`entity`, `name`, `unit`, `precision`, `attribute`, `transform`) |
 | a series with `show.in_chart: false` | only a `header:` entry, no dataset and no mark |

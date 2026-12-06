@@ -7,6 +7,7 @@ import { registerHooks } from 'node:module';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import type { Hass, HassConnection, HassEntity } from '../../src/adapters/home-assistant.ts';
 import type { CardConfig } from '../../src/domain/config.ts';
+import { durationKey, NO_DURATION } from '../../src/domain/time.ts';
 import type { ChartGrammarCard } from '../../src/ui/card.ts';
 import { type Element, runFrames, type ShadowRoot, stats } from '../fixtures/dom.ts';
 import { createFakeHass } from '../fixtures/fake-hass.js';
@@ -36,14 +37,21 @@ Object.assign(globalThis, {
   },
   clearInterval: (id: unknown) => intervals.delete(id),
 });
-// Timeouts of a second or more are held for the test to fire (the card's list rebuild); shorter ones run.
+// Timeouts of a second or more are held for the test to fire (the card's rebuilds); shorter ones run.
 const realSetTimeout = globalThis.setTimeout;
+const realClearTimeout = globalThis.clearTimeout;
 const timeouts: { fn: () => void; ms: number }[] = [];
 Object.assign(globalThis, {
   setTimeout: (fn: () => void, ms = 0) => {
     if (ms < 1000) return realSetTimeout(fn, ms);
-    timeouts.push({ fn, ms });
-    return { held: timeouts.length };
+    const held = { fn, ms };
+    timeouts.push(held);
+    return held;
+  },
+  clearTimeout: (id: unknown) => {
+    const i = timeouts.findIndex((t) => t === id);
+    if (i >= 0) timeouts.splice(i, 1);
+    else realClearTimeout(id as Parameters<typeof clearTimeout>[0]);
   },
 });
 const fireTimeouts = (): void => {
@@ -546,8 +554,8 @@ describe('card: list datasets', () => {
     await flush();
     assert.deepEqual(values(c), [5]);
     assert.equal(hosts[0]?.updates, 2);
-    // Other entities changing (the header, history datasets) do not rebuild.
-    c.hass = { ...hass, states: { ...latest, 'sensor.living_room_temperature': { state: '30' } } };
+    // Other entities changing (a header entity) do not rebuild.
+    c.hass = { ...hass, states: { ...latest, 'sensor.bedroom_humidity': { state: '30' } } };
     await flush();
     assert.equal(timeouts.length, 0);
     assert.equal(hosts[0]?.updates, 2);
@@ -580,3 +588,162 @@ describe('card: list datasets', () => {
     assert.deepEqual(values(c), [7, 8]);
   });
 });
+
+describe('card: live history', () => {
+  const T = 'sensor.living_room_temperature';
+  const LIVE: CardConfig = {
+    data: {
+      a: { history: T },
+      q: { history: T, resample: { every: '1h', func: 'last' } },
+      yesterday: { history: T, offset: '-1d' },
+      energy: { statistics: 'sensor.house_energy', period: 'hour', stat: 'change' },
+    },
+    marks: [{ lineY: { data: 'a', x: 't', y: 'v' } }],
+  };
+  const iso = (t: number): string => new Date(t).toISOString();
+  const entity = (state: string, at: number, attributes: Record<string, unknown> = { unit_of_measurement: '°C' }): HassEntity => ({
+    state, attributes, last_changed: iso(at), last_updated: iso(at),
+  });
+  // A card whose hass changes like Home Assistant's: a new states object with the changed entity replaced.
+  async function liveCard(config: CardConfig = LIVE) {
+    const hass = makeHass();
+    let states = { ...hass.states };
+    const c = card(config, { hass: { ...hass, states } });
+    await settled(c);
+    const set = (id: string, st: HassEntity): void => {
+      states = { ...states, [id]: st };
+      c.hass = { ...hass, states };
+    };
+    return { c, hass, set };
+  }
+  const rows = (c: ChartGrammarCard, key: string): Record<string, unknown>[] => (c._data?.[key] ?? []) as Record<string, unknown>[];
+  const tail = (c: ChartGrammarCard, key: string, n: number): [number, unknown][] => rows(c, key).slice(-n).map((r) => [Number(r['t']), r['v']]);
+  const kept = (c: ChartGrammarCard, id: string): readonly { time: number }[] => c._recorded?.histories.get(durationKey(NO_DURATION))?.[id] ?? [];
+
+  it('appends new states of a history entity and redraws without a query, at most once per 10 s', async () => {
+    const { c, hass, set } = await liveCard();
+    const now = Date.now();
+    set(T, entity('30.5', now + 1000));
+    set(T, entity('31', now + 2000));
+    await flush();
+    assert.equal(timeouts.length, 1, 'one pending rebuild for both changes');
+    assert.ok(Math.abs((timeouts[0]?.ms ?? 0) - 10e3) < 1000);
+    mock.method(Date, 'now', () => now + 11e3);
+    fireTimeouts();
+    assert.deepEqual(tail(c, 'a', 3), [[now + 1000, 30.5], [now + 2000, 31], [now + 11e3, 31]], 'both states, the last held until now');
+    assert.equal(c._range?.now, now + 11e3, 'the window moved on to now');
+    assert.equal(rows(c, 'q').at(-1)?.['v'], 31, 'resampled from the new states too');
+    assert.ok(rows(c, 'yesterday').length > 0 && !rows(c, 'yesterday').some((r) => r['v'] === 30.5 || r['v'] === 31), 'an offset dataset keeps its answer');
+    assert.equal(hass.requests.length, 3, 'history twice (two offsets) and statistics once, at the fetch only');
+    assert.equal(hosts[0]?.updates, 1);
+    // 10 s after the rebuild: the next change is drawn at once.
+    mock.method(Date, 'now', () => now + 22e3);
+    set(T, entity('32', now + 21e3));
+    await flush();
+    assert.deepEqual(tail(c, 'a', 2), [[now + 21e3, 32], [now + 22e3, 32]]);
+  });
+
+  it('adds no duplicate points: states already recorded or with nothing a dataset reads changed', async () => {
+    const { c, set } = await liveCard();
+    const now = Date.now();
+    const last = kept(c, T).at(-1) as { time: number; state: unknown };
+    set(T, entity(String(last.state), last.time)); // the state the fetch already has
+    set(T, entity('25', last.time - 1)); // older than the last recorded state
+    set(T, entity(String(last.state), now + 1000, { unit_of_measurement: '°C', battery: 80 })); // an attribute only
+    mock.method(Date, 'now', () => now + 11e3);
+    fireTimeouts();
+    assert.equal(kept(c, T).at(-1), last, 'nothing appended');
+    assert.equal(c._range?.now, now + 11e3, 'the rebuild ran');
+  });
+
+  it('appends attribute changes to datasets reading that attribute', async () => {
+    const config: CardConfig = { data: { target: { history: 'humidifier.bedroom', attribute: 'humidity' } }, marks: [{ lineY: { x: 't', y: 'v' } }] };
+    const { c, set } = await liveCard(config);
+    const now = Date.now();
+    const attributes = { ...c._hass?.states?.['humidifier.bedroom']?.attributes, humidity: 62 };
+    set('humidifier.bedroom', { ...entity(String(c._hass?.states?.['humidifier.bedroom']?.state), now + 1000, attributes) });
+    mock.method(Date, 'now', () => now + 11e3);
+    fireTimeouts();
+    assert.deepEqual(tail(c, 'target', 2), [[now + 1000, 62], [now + 11e3, 62]]);
+  });
+
+  it('keeps only the history of the window as it moves on, so memory does not grow', async () => {
+    const { c, set } = await liveCard({ data: { a: { history: T } }, marks: [{ lineY: { x: 't', y: 'v' } }], refresh: false });
+    const start = Date.now();
+    const lengths: number[] = [];
+    // Two days of a new state every 10 minutes, a rebuild after each.
+    for (let k = 1; k <= 288; k += 1) {
+      const t = start + k * 6e5;
+      mock.method(Date, 'now', () => t + 11e3);
+      set(T, entity(String(20 + (k % 7) / 10), t));
+      await flush(); // the rebuild is due at once: 10 s after the last one have passed
+      lengths.push(kept(c, T).length);
+    }
+    const history = kept(c, T);
+    const windowStart = c._range?.start ?? 0;
+    assert.equal(windowStart, start + 288 * 6e5 + 11e3 - 864e5, 'the window moved on with the rebuilds');
+    assert.ok(Number(history[0]?.time) <= windowStart && Number(history[1]?.time) > windowStart, 'the state at the window start, then the window');
+    assert.ok(Math.max(...lengths) > 144, 'the states of the first fetch and the new ones');
+    assert.deepEqual([...new Set(lengths.slice(150))], [145], 'then a day of states, every 10 minutes, and the one at the start');
+    assert.equal(Number(rows(c, 'a')[0]?.['t']), windowStart);
+  });
+
+  it('brings a list rebuild forward for a history change; live: false redraws on no entity change', async () => {
+    const H = 36e5;
+    const prices = { state: '1', attributes: { raw_today: [{ start: new Date(Math.floor(Date.now() / H) * H).toISOString(), value: 1 }] } };
+    const config: CardConfig = { ...LIVE, data: { ...LIVE.data, p: { list: 'sensor.price', attribute: 'raw_today', fields: { t: 'start', v: 'value' } } } };
+    const { c, set } = await liveCard(config);
+    set('sensor.price', { ...prices, attributes: { raw_today: [] } });
+    await flush();
+    assert.ok(Math.abs((timeouts[0]?.ms ?? 0) - 30e3) < 1000);
+    set(T, entity('30', Date.now()));
+    await flush();
+    assert.equal(timeouts.length, 1);
+    assert.ok(Math.abs((timeouts[0]?.ms ?? 0) - 10e3) < 1000, 'the pending rebuild comes 10 s after the last build');
+    fireTimeouts();
+    assert.deepEqual(rows(c, 'p'), [], 'the list change is built by it too');
+    const off = await liveCard({ ...config, live: false });
+    off.set(T, entity('30', Date.now() + 1000));
+    off.set('sensor.price', prices);
+    await flush();
+    assert.equal(timeouts.length, 0);
+    assert.equal(off.c._liveStates.length, 0);
+  });
+
+  it('appends the states seen during a fetch that its answer lacks, when it settles', async () => {
+    const hass = makeHass({ gated: true });
+    let states = { ...hass.states };
+    const c = card({ data: { a: { history: T } }, marks: [{ lineY: { x: 't', y: 'v' } }] }, { hass: { ...hass, states } });
+    await until(() => hass.waiting.length === 1);
+    const now = Date.now();
+    states = { ...states, [T]: entity('33', now + 1000) };
+    c.hass = { ...hass, states };
+    mock.method(Date, 'now', () => now + 5000);
+    waiting(hass, 0).release();
+    await settled(c);
+    assert.deepEqual(tail(c, 'a', 2), [[now + 1000, 33], [now + 5000, 33]]);
+    assert.equal(c._range?.now, now + 5000);
+    await flush();
+    assert.equal(timeouts.length, 0, 'nothing left for a rebuild');
+    assert.equal(hosts[0]?.updates, 0, 'drawn once');
+  });
+
+  it('moves the window to a state newer than the browser clock, and drops pending states when a first fetch fails', async () => {
+    const { c, set } = await liveCard({ data: { a: { history: T } }, marks: [{ lineY: { x: 't', y: 'v' } }] });
+    const now = Date.now();
+    mock.method(Date, 'now', () => now + 11e3);
+    set(T, entity('34', now + 15e3)); // Home Assistant's clock 4 s ahead
+    await flush();
+    assert.equal(c._range?.now, now + 15e3);
+    assert.deepEqual(tail(c, 'a', 1), [[now + 15e3, 34]]);
+    const failing = makeHass({ gated: true });
+    const f = card({ data: { a: { history: T } }, marks: [{ lineY: { x: 't', y: 'v' } }] }, { hass: failing });
+    await until(() => failing.waiting.length === 1);
+    f.hass = { ...failing, states: { ...failing.states, [T]: entity('35', now + 1000) } };
+    assert.equal(f._liveStates.length, 1);
+    failing.waiting[0]?.fail(new Error('Recorder not ready'));
+    await settled(f);
+    assert.equal(f._liveStates.length, 0, 'the next fetch has them');
+  });
+});
+

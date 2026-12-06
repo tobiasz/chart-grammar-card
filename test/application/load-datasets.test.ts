@@ -3,11 +3,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createFormatter } from '../../src/adapters/format.ts';
-import { type Hass, homeAssistantEntities } from '../../src/adapters/home-assistant.ts';
+import { type Hass, homeAssistantEntities, homeAssistantHistory } from '../../src/adapters/home-assistant.ts';
 import { tanstackTransforms } from '../../src/adapters/tanstack/transforms.ts';
-import { buildDatasets, type ForecastLookup } from '../../src/application/load-datasets.ts';
+import { advanceRecorded, buildDatasets, fetchRecorded, type ForecastLookup, type LiveState } from '../../src/application/load-datasets.ts';
 import type { DatasetConfig } from '../../src/domain/config.ts';
-import { chartWindow, type ChartWindow } from '../../src/domain/time.ts';
+import { chartWindow, type ChartWindow, durationKey, NO_DURATION } from '../../src/domain/time.ts';
 import { createFakeHass } from '../fixtures/fake-hass.js';
 import { fetchData as load, type TestHass, type TestRow } from '../fixtures/pipeline.ts';
 
@@ -489,6 +489,56 @@ describe('statistics', () => {
     const d = await fetchData(hass, { a: { statistics: 'sensor.a' }, b: { statistics: 'sensor.b', period: 'day' }, h: { history: 'sensor.h' } }, okno(T0, T0 + H));
     assert.equal(most, 3);
     assert.deepEqual(d, { a: [], b: [], h: [] });
+  });
+});
+
+describe('live updates (advanceRecorded)', () => {
+  const S = local(2026, 11, 5);
+  const history = (states: [number, string, Record<string, unknown>?][]): Recorded[] => states.map(([h, s, a]) => ({ s, lu: sec(S + h * H), ...(a ? { a } : {}) }));
+  const config: Record<string, DatasetConfig> = {
+    t: { history: 'sensor.t' },
+    goal: { history: 'climate.x', attribute: 'temperature' },
+    before: { history: 'sensor.y', offset: '-1d' },
+    e: { statistics: 'sensor.e', period: 'hour' },
+  };
+  const deps = { entities: homeAssistantEntities({ states: {} }), labels: PL, transforms: tanstackTransforms };
+  async function recorded() {
+    const hass = fakeHass({
+      history: {
+        'sensor.t': history([[0, '1'], [1, '2'], [2, '3']]),
+        'climate.x': history([[0, 'heat', { temperature: 21 }]]),
+        'sensor.y': history([[-24, '5']]),
+      },
+      statistics: { 'sensor.e': [0, 1, 2].map((h) => ({ start: S + h * H, mean: h })) },
+    });
+    return fetchRecorded(config, okno(S, S + 3 * H), homeAssistantHistory(hass));
+  }
+  const live = (entity: string, h: number, state: string, attributes?: Record<string, unknown>): LiveState => ({ entity, state: { time: S + h * H, state, attributes } });
+
+  it('appends newer states of entities read without an offset, and drops what no longer matters', async () => {
+    const r = await recorded();
+    const next = advanceRecorded(config, r, okno(S + 1.5 * H, S + 4.5 * H), [
+      live('sensor.t', 1.8, '9'), // not newer than the last recorded state (2 h)
+      live('sensor.t', 3.5, '4'),
+      live('sensor.t', 3.6, '4'), // the same state again
+      live('sensor.t', 4, '6'),
+      live('sensor.y', 4, '7'), // read only with an offset
+      live('sensor.e', 4, '8'), // statistics only
+      live('climate.x', 3.5, 'heat', { temperature: 21, hvac: 'on' }), // nothing read changed
+      live('climate.x', 4, 'heat', { temperature: 22 }),
+    ]);
+    const answer = next.histories.get(durationKey(NO_DURATION)) ?? {};
+    assert.deepEqual(answer['sensor.t']?.map((x) => [(x.time - S) / H, x.state]), [[1, '2'], [2, '3'], [3.5, '4'], [4, '6']], 'from the state at the window start');
+    assert.deepEqual(answer['climate.x']?.map((x) => [(x.time - S) / H, x.attributes?.['temperature']]), [[0, 21], [4, 22]]);
+    assert.equal(answer['sensor.y'], undefined);
+    assert.equal(next.histories.get(durationKey({ months: 0, ms: -D })), r.histories.get(durationKey({ months: 0, ms: -D })), 'the offset answer as it was');
+    assert.equal(next.statistics, r.statistics);
+    assert.equal(r.histories.get(durationKey(NO_DURATION))?.['sensor.t']?.length, 3, 'the answer it started from is unchanged');
+    // Rows over the new window: the new states, statistics periods that ended before the window dropped.
+    const rows = buildDatasets(config, next, deps) as Record<string, TestRow[]>;
+    assert.deepEqual(rows['t']?.map((x) => [(+x.t - S) / H, x.v]), [[1.5, 2], [2, 3], [3.5, 4], [4, 6], [4.5, 6]]);
+    assert.deepEqual(rows['goal']?.at(-2)?.v, 22);
+    assert.deepEqual(rows['e']?.map((x) => (+x.t - S) / H), [1, 2]);
   });
 });
 
