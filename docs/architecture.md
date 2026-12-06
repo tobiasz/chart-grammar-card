@@ -7,39 +7,54 @@ esbuild bundles `src/index.ts` into `dist/chart-grammar-card.js`.
 src/
   index.ts            entry: the custom element, window.customCards, window.chartGrammarCard
   names.ts            every public name (element, CSS prefix, registry, version)
-  domain/             pure logic: config, time, rows, resampling, intervals, expressions
-  application/        the use case "datasets for a window" and the ports it needs
-  adapters/           Home Assistant (ports over hass), formatting (Intl), TanStack Charts (config + rows → chart)
+  domain/             pure logic: config, time, rows, resampling, intervals, lists, pipeline steps, expressions
+  application/        the use case "datasets for a window", forecast subscriptions, and the ports they need
+  adapters/           Home Assistant (ports over hass), formatting (Intl), TanStack Charts (config + rows → chart,
+                      pipeline transforms)
   ui/                 the custom element, its header, CSS and theme
 ```
 
 ## Layers
 
 - **domain**: what the YAML means, without any platform. `config.ts` has the types of the whole card config, its
-  vocabulary (mark, curve, scale names), the checks with the messages users see and the readers that give every
-  option one meaning (`resampleOptions`, `intervalStates`, `entitiesOf`, …). `time.ts` (durations, local calendar
-  periods, the chart window), `rows.ts` (row shapes and derived fields), `states.ts`, `resample.ts` and
-  `intervals.ts` turn recorded states into rows. `expression.ts` is the one place that compiles dashboard
-  JavaScript ("= …" expressions, `transform`, `filter`, header transforms, `definition`).
-- **application**: `load-datasets.ts` is the use case: the `data:` config and the window → rows per dataset
-  (one history query per offset, statistics per dataset, all in parallel; dataset `span` and `offset`; long and
-  wide rows; `filter` last). It talks to the outside only through `ports.ts`: `HistorySource` (recorded states,
-  statistics periods) and `EntityInfo` (names, units), in decoded shapes, not Home Assistant's wire format.
-- **adapters**: `home-assistant.ts` implements the ports over `hass.callWS` (compressed history, statistics) and
-  `hass.states`; `format.ts` is the Intl formatter for `hass.locale`. `tanstack/` builds the chart:
+  vocabulary (mark, curve, scale, transform, reducer and interval names, forecast types), the checks with the
+  messages users see (`parseCardConfig`, `checkDatasets`: sources, `from:` and its cycles) and the readers that
+  give every option one meaning (`resampleOptions`, `intervalStates`, `entitiesOf`, `sourceOf`, `datasetOrder`,
+  `rowStep`, …). `time.ts` (durations, local calendar periods, the chart window, `parseTime` for times in data),
+  `rows.ts` (row shapes and derived fields), `states.ts`, `resample.ts` and `intervals.ts` turn recorded states
+  into rows; `lists.ts` turns list items (attributes, forecasts) into rows; `pipeline.ts` resolves the card's
+  additions in transform options (accessors, reducer names, durations as row counts, local calendar intervals)
+  without TanStack. `expression.ts` is the one place that compiles dashboard JavaScript ("= …" expressions,
+  `transform`, `filter`, `fields`, pipeline accessors, header transforms, `definition`).
+- **application**: `load-datasets.ts` is the use case, in two steps so the card can rebuild without querying:
+  `fetchRecorded` asks the recorder (one history query per offset, statistics per dataset, all in parallel) and
+  `buildDatasets` turns its answers, the current list attributes and the latest forecasts into rows per dataset
+  (dataset `span` and `offset`; long and wide rows; `filter`, then the pipeline; derived datasets in dependency
+  order). `pipeline.ts` runs a dataset's steps; `forecasts.ts` (`ForecastFeed`) keeps one forecast subscription
+  per entity and type and the latest forecast of each. They talk to the outside only through `ports.ts`:
+  `HistorySource` (recorded states, statistics periods), `EntityInfo` (names, units, current attributes),
+  `ForecastSource` (forecast subscriptions) and `TransformRunner` (one pipeline step), in decoded shapes, not
+  Home Assistant's wire format or TanStack's types.
+- **adapters**: `home-assistant.ts` implements the Home Assistant ports over `hass.callWS` (compressed history,
+  statistics), `hass.connection.subscribeMessage` (`weather/subscribe_forecast`) and `hass.states`; `format.ts`
+  is the Intl formatter for `hass.locale`. `tanstack/transforms.ts` is the `TransformRunner` on TanStack's
+  transforms and reducers. `tanstack/` builds the chart:
   `chart-builder.ts` picks the definition, facet or spec path; `spec.ts` assembles one spec from `marks.ts`
   (with `series.ts` for automatic `z` and `mark-data.ts` for rows and labels), `scales.ts` (with
   `local-time-scale.ts`), `color.ts` and `tooltip.ts`; `facet.ts` and `definition.ts` are the other two paths;
   `context.ts` holds what every part reads and the two named loose boundaries (`AnyMark`, `asTanStackOptions`).
-- **ui**: `card.ts` is the element's lifecycle (config, hass updates, one fetch at a time, refresh timer, chart
-  host); `header.ts`, `styles.ts`, `theme.ts` and `error-text.ts` are its parts. The card composes the layers: it
-  loads datasets with the Home Assistant ports and hands the rows to `ChartBuilder`.
+- **ui**: `card.ts` is the element's lifecycle (config, hass updates, one fetch at a time, refresh timer, forecast
+  subscriptions while attached and connected, rebuilds from the kept recorder answers when a forecast arrives or a
+  list entity changes, chart host); `header.ts`, `styles.ts`, `theme.ts` and `error-text.ts` are its parts. The
+  card composes the layers: it loads datasets with the Home Assistant ports and the TanStack transform runner and
+  hands the rows to `ChartBuilder`.
 
 ## Dependency rule
 
 `ui → adapters → application → domain`, never the other way. The domain imports only the domain: no packages,
-no browser globals. The application imports only the domain and its own ports. Adapters never import the UI.
-`test/architecture.test.ts` checks this on every test run.
+no browser globals. The application imports only the domain and its own ports, so it runs the pipeline without
+knowing TanStack: a step is resolved in the domain and run through the `TransformRunner` port, which the adapter
+implements. Adapters never import the UI. `test/architecture.test.ts` checks this on every test run.
 
 ## Where to add…
 
@@ -47,10 +62,19 @@ no browser globals. The application imports only the domain and its own ports. A
   (`domain/config.ts`), its handling in `adapters/tanstack/marks.ts` (and `tooltip.ts` if the tooltip reads it),
   and its name in `CARD_OPTIONS` there, so it is not passed to TanStack. A TanStack option needs nothing: options
   go to the mark function as written. A new TanStack mark goes into `MARK_NAMES`.
-- **A dataset source** (besides `history`, `statistics`, `rows`): its option in `DatasetConfig`, a query method
-  on `HistorySource` (`application/ports.ts`) with its Home Assistant implementation in
-  `adapters/home-assistant.ts`, and its rows in `application/load-datasets.ts`; pure steps (decoding states,
-  aggregating) go into `domain/`.
+- **A dataset source** (besides `history`, `statistics`, `rows`, `list`, `forecast`): its option in
+  `DatasetConfig` and `SOURCES` (`domain/config.ts`, with its checks in `checkDatasets`), a port method
+  (`application/ports.ts`: a query on `HistorySource` when the recorder answers it, so `fetchRecorded` asks for it;
+  something current like `EntityInfo.attribute` or a subscription like `ForecastSource` when it changes on its
+  own) with its Home Assistant implementation in `adapters/home-assistant.ts`, and its rows in `sourceRows`
+  (`application/load-datasets.ts`); pure steps (decoding, mapping items, aggregating) go into `domain/`. A source
+  that changes by itself also needs the card to rebuild (`ui/card.ts`: `_rebuild`), and `datasetWindow` decides
+  whether its data ends at now (recorded data) or at the window end (lists, forecasts).
+- **A pipeline transform**: its name in `TRANSFORM_NAMES` (`domain/config.ts`); its required options in
+  `REQUIRED` and any card addition to its options in `pipelineStep` (`domain/pipeline.ts`); its TanStack function in
+  `TRANSFORMS` (`adapters/tanstack/transforms.ts`), a record over all names, so the compiler points at what is
+  missing; its output fields in the README table. A reducer: its name in `OUTPUT_REDUCER_NAMES` (and
+  `REDUCER_FUNCTION_NAMES` with its function in `REDUCER_FUNCTIONS` when it is not one of TanStack's strings).
 - **A scale type**: its name in `SCALE_TYPES` (`domain/config.ts`) and its factory in `scaleFactory`
   (`adapters/tanstack/scales.ts`); the switch there is exhaustive, so the compiler points at what is missing.
 - **A curve**: its name in `CURVE_NAMES` and its d3 curve in `CURVES` (`adapters/tanstack/marks.ts`), a record
@@ -59,7 +83,8 @@ no browser globals. The application imports only the domain and its own ports. A
 ## Tests
 
 `test/` mirrors `src/`: `domain/`, `application/` (through the Home Assistant adapter over a fake websocket),
-`adapters/`, `ui/` (the element in a minimal DOM, `test/fixtures/dom.ts`, with a recording chart host),
+`adapters/` (the forecast subscription races, every pipeline transform on TanStack), `ui/` (the element in a
+minimal DOM, `test/fixtures/dom.ts`, with a recording chart host: fetches, forecast subscriptions, list rebuilds),
 `examples.test.ts` (every card in `examples/`, README.md and MIGRATION.md against the fake Home Assistant in
 `test/fixtures/fake-hass.js`, which stays JavaScript for the demo page) and `dist.test.ts` (the built bundle in
 the same DOM). `npm test` runs them in three time zones.

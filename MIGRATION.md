@@ -44,7 +44,7 @@ colors, units and header states. README.md describes the target format; read it 
    - Quote expressions in YAML (`transform: "v > 0 ? v : null"`): a colon followed by a space, or a leading `-`, `[`
      or `{`, breaks YAML otherwise. Write multi-line expressions as a `|-` block (a newline in JS text is then a plain
      `'\n'`); inside YAML double quotes you would need `\\n`.
-   - Order inside a dataset: `transform`, then `resample`, then `filter`.
+   - Order inside a dataset: `transform`, then `resample`, then `filter`, then `pipeline`.
 5. **Leave styling to the card.** Drop options the theme handles: `toolbar`, `zoom`, `animations`, grid and axis
    colors (`grid.*`, `foreColor`, `labels.style`), `tooltip.theme`, `legend.labels.colors`, `datetimeUTC`, `locale`,
    `hours_12`, `cache`.
@@ -83,7 +83,8 @@ colors, units and header states. README.md describes the target format; read it 
 | `header.colorize_states`, `header.floating`, `show.last_updated` | drop |
 | `stacked: true` | one dataset with a list of entities (`history: [a, b]`) and one `areaY`/`barY` mark with `y: v` (stacked by default) |
 | `all_series_config` | merge into every series before mapping |
-| `now.show` | drop (the window ends now) |
+| `now.show` | a rule at now: `ruleX: {values: "= [new Date(range.now)]", strokeDasharray: '4 4', decorative: true}` (needed when the window reaches into the future) |
+| `span.end` / `graph_span` reaching into the future (forecasts, tomorrow's prices) | `span: {length: 48h, start: day}` (today and tomorrow) or `span: {length: 48h, offset: +24h}` (24 h back, 24 h ahead) |
 | `chart_type: scatter` | `dot` |
 | `chart_type: pie`, `donut`, `radialBar` | the `definition` escape hatch, or keep ApexCharts |
 | `brush`, `header_actions`, `color_threshold` on lines | not supported yet; list under "Differences" |
@@ -104,7 +105,10 @@ colors, units and header states. README.md describes the target format; read it 
 | `stroke_width` | `strokeWidth` (0 on an area = no `lineY`) |
 | `stroke_dash: 4` | `strokeDasharray: '4 4'` |
 | `unit`, `float_precision` | `unit`, `precision` on the mark |
-| `group_by: {duration, func}` | `resample: {every: duration, func}`; `func`: `avg`, `min`, `max`, `sum`, `first`, `last` (`raw` = no `resample`; `median`, `delta`, `diff`: not available, for `delta` use `statistics` with `stat: change`) |
+| `group_by: {duration, func}` | `resample: {every: duration, func}`; `func`: `avg`, `min`, `max`, `sum`, `first`, `last` (`raw` = no `resample`); for meters prefer `statistics` with `stat: change` |
+| `group_by.func: median`, `delta`, `diff` | a `pipeline` step over the raw or resampled rows: `binTimeX: {value: t, interval: hour, outputs: {v: {value: v, reduce: median}}}` (`delta`: `reduce: delta`; `interval`: `minute`, `hour`, `day`, `week`, `month`; the rows carry `x1`/`x2` dates, so `x: x1`); `diff` between neighbours: `rollingWindow: {size: 2, outputs: {diff: {value: v, reduce: delta}}}` |
+| a moving average (`data_generator` or a statistics/filter sensor) | `resample` and `pipeline: [{rollingWindow: {size: 24h, outputs: {avg: {value: v, reduce: mean}}}}]` (`size` a duration at the resample step, or a row count), `y: avg` |
+| a running total (`data_generator` summing up) | `pipeline: [{cumulative: {outputs: {total: {value: v, reduce: sum}}}}]`, `y: total` |
 | `group_by.fill: last` / `null` / `zero` | `resample.fill: last` (default) / `'null'` / `zero` |
 | `start_with_last`, `extend_to` | drop: history starts from the state at the window start and extends to now (or the window end), with or without `resample` |
 | `transform` | `transform` (an expression in `v`, see rule 4); `null` is a gap, as in ApexCharts |
@@ -112,11 +116,48 @@ colors, units and header states. README.md describes the target format; read it 
 | `statistics: {type, period}` | `statistics: entity` (or a list / map, as in `history`; `names` sets `series`), `stat: type`, `period: period` |
 | `statistics.align` | drop (time = period start); irrelevant for `barY` with `x: day` |
 | `data_generator` returning a constant entity state (`[[start, state], [end, state]]`) | `ruleY` with `values: "= [Number(hass.states['entity'].state)]"` |
+| `data_generator` mapping a list in the entity's attributes (`entity.attributes.raw_today.map(…)`, Nordpool, Solcast `detailedForecast`, tariffs) | a `list:` dataset: `list: entity`, `attribute: [raw_today, raw_tomorrow]` (concatenated), `fields: {t: <time key>, v: <value key>}`; an object map `{time: value}` needs no `fields`. Times: ISO with offset, a date, a local time without offset or epoch numbers. Arithmetic on the value: `transform` (`v * 100`) or `fields: {v: "= d.value * 100"}` |
+| `data_generator` reading a weather forecast (`entity.attributes.forecast`, removed from Home Assistant in 2024, or a template sensor holding one) | a `forecast:` dataset: `forecast: weather.x`, `type: hourly` / `daily` / `twice_daily`, `y: temperature` (or `fields: {v: temperature}`); `templow` comes with daily forecasts |
 | any other `data_generator` | the `definition` escape hatch (rows from `hass.states[…]`), or a `rows` dataset when the data is constant |
 | `offset` of a few minutes (tooltip alignment) | drop |
 | `offset: -1d` and longer (comparison with the past) | a separate dataset with `offset: -1d` (same entity, same `resample` / `transform`) and its own mark and label (`show.offset_in_name` → add the period to the `label`, e.g. "a day earlier") |
 | `show.legend_value`, `in_legend`, `offset_in_name`, `hidden_by_default`, `extremas` | drop; `datalabels` → a `text` mark only on request |
 | `yaxis_id` | see rule 3 |
+
+## Example: a `data_generator` over an attribute list
+
+Before (apexcharts-card, shortened):
+
+```yaml
+type: custom:apexcharts-card
+graph_span: 48h
+span: {start: day}
+now: {show: true}
+series:
+  - entity: sensor.electricity_price
+    type: column
+    data_generator: |
+      return [...entity.attributes.raw_today, ...entity.attributes.raw_tomorrow]
+        .map((p) => [new Date(p.start).getTime(), p.value]);
+```
+
+After:
+
+```yaml
+type: custom:chart-grammar-card
+span: {length: 48h, start: day}
+data:
+  price:
+    list: sensor.electricity_price
+    attribute: [raw_today, raw_tomorrow]
+    fields: {t: start, end: end, v: value}
+marks:
+  - barY: {data: price, x: "= new Date((+d.t + +d.end) / 2)", y: v, fill: '#60a5fa', label: price}
+  - ruleX: {values: "= [new Date(range.now)]", strokeDasharray: '4 4', decorative: true}
+```
+
+Differences: the bars sit in the middle of their hour (`x` from `start` and `end`); the window is today and tomorrow, so
+`now` is a rule over `range.now`.
 
 ## Output
 

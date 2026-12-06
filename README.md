@@ -2,13 +2,14 @@
 
 A Home Assistant dashboard card that exposes the grammar of [TanStack Charts](https://tanstack.com/charts) in YAML.
 Instead of a list of series you describe **datasets** from Home Assistant (history, long-term statistics, intervals
-when something was on, attributes) and **marks** (layers) named and configured exactly as in the TanStack Charts
-documentation: `lineY`, `areaY`, `differenceY`, `barY`, `rect`, `cell`, `ruleY`, `facet`… Whatever YAML does not cover,
-you can write in JS.
+when something was on, attributes, lists kept in attributes such as price and PV forecasts, weather forecasts), shaped
+by TanStack's data transforms (`rollingWindow`, `groupBy`, `binX`, `normalize`…), and **marks** (layers) named and
+configured exactly as in the TanStack Charts documentation: `lineY`, `areaY`, `differenceY`, `barY`, `rect`, `cell`,
+`ruleY`, `facet`… Whatever YAML does not cover, you can write in JS.
 
 ![Four example cards in a dark theme: humidity with humidifier bands and a comfort zone, solar versus house power, today versus yesterday, grid energy bought and sold](https://raw.githubusercontent.com/tobiasz/chart-grammar-card/main/docs/images/overview-dark.png)
 
-Status: early (0.3.x). Built on TanStack Charts 1.x (stable API). Not affiliated with TanStack.
+Status: early (0.4.x). Built on TanStack Charts 1.x (stable API). Not affiliated with TanStack.
 
 Coming from apexcharts-card? [MIGRATION.md](MIGRATION.md) is a guide written for an AI agent that rewrites your cards
 (option mapping tables, what is not supported yet, a worked example).
@@ -54,6 +55,14 @@ Every file in [`examples/`](examples) is a complete card (tested in CI against a
 | [room-temperatures](examples/room-temperatures.yaml) | small multiples (`facet`) with shared axes |
 | [house-power-sparkline](examples/house-power-sparkline.yaml) | a compact chart without axes |
 | [humidifier-runtime-definition](examples/humidifier-runtime-definition.yaml) | the JS `definition` escape hatch |
+| [electricity-price](examples/electricity-price.yaml) | hourly prices for today and tomorrow from a list in attributes (`list:`), bars colored by price, a "now" rule |
+| [weather-forecast](examples/weather-forecast.yaml) | `forecast:` datasets: a daily low–high band and the hourly temperature |
+| [pv-forecast-vs-actual](examples/pv-forecast-vs-actual.yaml) | a Solcast-style PV forecast list against measured solar power, with its 10–90 % band |
+| [outdoor-rolling-average](examples/outdoor-rolling-average.yaml) | a `pipeline` step: a 24 h rolling average |
+| [energy-cumulative](examples/energy-cumulative.yaml) | energy so far today vs yesterday (`cumulative` and `offset: -1d`) |
+| [bedroom-temperature-distribution](examples/bedroom-temperature-distribution.yaml) | a histogram: a dataset derived with `from:` and `binX` |
+| [typical-day](examples/typical-day.yaml) | a typical day: `groupBy` hour with mean and a min–max band |
+| [device-energy-share](examples/device-energy-share.yaml) | the daily energy share per device, `normalize`d and stacked to 100 % |
 
 ![An hourly energy heatmap over four weeks and room temperatures as small multiples, dark theme](https://raw.githubusercontent.com/tobiasz/chart-grammar-card/main/docs/images/heatmap-small-multiples-dark.png)
 
@@ -77,6 +86,8 @@ span: 24h                         # window ending now (s, min, h, d, w); default
 # span: {length: 30d, end: day}   # up to the end of today (the future part of the axis stays empty)
 #                                 # end/start: minute | hour | day | week (Monday) | month | year
 # span: {length: 24h, start: day, offset: -1d}   # from midnight; offset shifts the whole window ("yesterday")
+# span: {length: 48h, start: day}                # today and tomorrow: lists and forecasts fill the future
+# span: {length: 48h, offset: +24h}              # 24 h back and 24 h ahead
 height: 200                       # chart height in px; default 180
 refresh: 5min                     # data refresh; default 5 min, at least 10 s; false = only on load and reconnect
 header:                           # live states above the chart
@@ -108,6 +119,9 @@ Every key is a dataset name; a mark picks one with `data: name` (without `data` 
 | `history: …` + `as: intervals`, `when: 'on'` | intervals `{start, end, state, entity, series}` while the state matches `when` (text or list) |
 | `statistics: sensor.x` + `period: hour`, `stat: mean` | long-term statistics (`5minute`, `hour`, `day`, `week`, `month`; `mean`, `min`, `max`, `sum`, `state`, `change`); an entity, list or map as in `history` |
 | `rows: [{low: 40, high: 55}]` | literal rows |
+| `list: sensor.x` + `attribute: raw_today`, `fields: {t: start, v: value}` | a list kept in the entity's attributes now (prices, PV forecasts), into the future; see [Lists](#lists-in-attributes-list) |
+| `forecast: weather.home` + `type: hourly` | the weather entity's forecast (`hourly`, `daily`, `twice_daily`): `{t, temperature, condition, …}`; see [Forecasts](#weather-forecasts-forecast) |
+| `from: other` | the final rows of the dataset `other`, with this dataset's `filter` and `pipeline`; see [Derived datasets](#derived-datasets-from) |
 
 Options for every dataset:
 
@@ -120,19 +134,149 @@ Options for every dataset:
 - `transform: v / 1000` or `{house: v / 1000}` (per column): a JS expression over the value `v`; `null` drops the
   point.
 - `filter: v < 20`: an expression over the row (`d`) and value (`v`); false drops the row.
-- Order: `transform`, then `resample`, then `filter`.
+- `pipeline: [{rollingWindow: {…}}]`: TanStack transforms over the rows; see [Pipelines](#pipelines-pipeline).
+- Order: `transform`, then `resample`, then `filter`, then `pipeline`.
 - `names: {sensor.x: Living room}` (or `{column: label}`), `unit`, `units: {column: kW}`: labels and units for the
   tooltip (by default from the entity).
 - `span: 7d`: a shorter window for this dataset, counted back from where its data ends (now, or the window end).
 - `offset: -1d`: data from a window one day earlier, laid over the current window (row times shifted back), e.g.
   "today next to yesterday" in one tooltip. Takes a sign and the units of `span` (`-7d`, `+1h`).
 
-Rows with a time `t` also get derived fields: `hour` (0–23), `day` (localized, e.g. "12/6"), `weekday` (localized
-short name) and `date` (local midnight). A heatmap is just `cell: {x: hour, y: day, color: v}`. For `history` and
-`statistics` datasets, a category axis on `day`, `hour` or `weekday` covers the whole window, with or without data:
-24 hours, 7 weekdays from Monday, and a slot for every local day the window touches (`span: {length: 14d, end: day}` =
-14 slots; a rolling `span: 14d` that does not start at midnight touches 15 days). `rows`, `values` and literal data
-keep their own values (first-seen order, numbers ascending).
+Rows with a time `t` also get derived fields: `hour` (0–23), `day` (localized, e.g. "12/6"), `weekday` (localized short
+name) and `date` (local midnight). A heatmap is just `cell: {x: hour, y: day, color: v}`. For `history`, `statistics`,
+`list` and `forecast` datasets (and those derived from them), a category axis on `day`, `hour` or `weekday` covers the
+whole window, with or without data: 24 hours, 7 weekdays from Monday, and a slot for every local day the window touches
+(`span: {length: 14d, end: day}` = 14 slots; a rolling `span: 14d` that does not start at midnight touches 15 days).
+`rows`, `values` and literal data keep their own values (first-seen order, numbers ascending).
+
+### Lists in attributes (`list:`)
+
+Many integrations keep a list in an entity's attributes: day-ahead prices (`raw_today` / `raw_tomorrow` of Nordpool),
+PV forecasts (`detailedForecast` of Solcast), tariffs. A `list:` dataset reads it from the current state:
+
+```yaml
+type: custom:chart-grammar-card
+name: Electricity price
+span: {length: 48h, start: day}       # today and tomorrow
+data:
+  price:
+    list: sensor.electricity_price
+    attribute: [raw_today, raw_tomorrow]   # one or several attributes, concatenated in order
+    fields: {t: start, end: end, v: value}  # output field ← item key, or "= expression" over the item `d`
+marks:
+  - barY: {data: price, x: "= new Date((+d.t + +d.end) / 2)", y: v, fill: "= d.v > 0.2 ? '#f87171' : '#34d399'"}
+  - ruleX: {values: "= [new Date(range.now)]", strokeDasharray: '4 4', decorative: true}   # now
+```
+
+- Each item (an object) becomes a row: the `fields` first, then the derived fields (`hour`, `day`, `weekday`, `date`),
+  `entity` and `series`, then every other key of the item as it is; none of them overwrites an earlier one. An
+  attribute that is a map `{"2026-12-06T10:00:00+01:00": 512, …}` gives one row `{t: key, v: value}` per entry.
+- `t` (and `start` / `end` when they are mapped) is a time: ISO 8601 with an offset or `Z` (that instant), a date
+  `2026-12-06` (local midnight), a local time without offset `2026-12-06 00:15:00` or `2026-12-06T00:15`, or a number
+  (epoch seconds below 1e11, else milliseconds). A row without a valid time is dropped. Local times across DST: a time
+  the clock skips moves forward (02:30 → 03:30); a time that happens twice is its first occurrence, unless the item
+  before it is already later, so the 100 quarter hours of the day DST ends stay in order.
+- `v` is a number (or a gap); `transform` applies to it, then `filter` and `pipeline` as for other datasets.
+- Rows outside the window are dropped by `t`; with `start` and `end` mapped, by whether `[start, end)` overlaps the
+  window. Lists are not cut at now: the window may reach into the future, e.g. `span: {length: 48h, start: day}`
+  (today and tomorrow) or `span: {length: 48h, offset: +24h}` (24 h back and 24 h ahead). The "now" line is a rule
+  over `range.now`: `ruleX: {values: "= [new Date(range.now)]"}`.
+- When the entity changes in Home Assistant, the card redraws from the new list within 30 s, without a history query.
+
+### Weather forecasts (`forecast:`)
+
+```yaml
+type: custom:chart-grammar-card
+name: Forecast
+span: {length: 48h, start: day}
+data:
+  days: {forecast: weather.home, type: daily}
+  hours: {forecast: weather.home, type: hourly, fields: {v: temperature}}
+marks:
+  - areaY: {data: days, x: t, y1: templow, y2: temperature, curve: step, fill: '#fb923c', fillOpacity: 0.15, decorative: true}
+  - lineY: {data: hours, x: t, y: v, stroke: '#fb923c', label: temperature, unit: '°C'}
+```
+
+The card subscribes to the forecast (Home Assistant's `weather/subscribe_forecast`, one subscription per entity and
+type) while it is on screen and redraws with every new forecast. Rows: `t` from `datetime`, every key of the item as it
+is (`temperature`, `templow`, `precipitation`, `precipitation_probability`, `humidity`, `wind_speed`, `condition`, …),
+the derived fields, `entity` and `series`. There is no `v` unless `fields` maps one (`{v: temperature}`). `type`:
+`hourly` (default), `daily` or `twice_daily`, as far as the weather integration offers them; hourly forecasts have no
+`templow`, so a low–high band comes from the daily forecast.
+
+### Pipelines (`pipeline:`)
+
+`pipeline` is a list of one-key objects `{transformName: options}`, passed 1:1 to the [TanStack Charts
+transform](https://tanstack.com/charts/latest/docs/reference/transforms) of that name and applied in order after
+`filter`:
+
+```yaml
+type: custom:chart-grammar-card
+name: Outdoor, 7 days
+span: 7d
+data:
+  outdoor:
+    history: sensor.outdoor_temperature
+    resample: 1h
+    pipeline:
+      - rollingWindow: {size: 24h, outputs: {avg24: {value: v, reduce: mean}}}
+marks:
+  - lineY: {data: outdoor, x: t, y: v, label: hourly}
+  - lineY: {data: outdoor, x: t, y: avg24, label: 24 h average}
+```
+
+Card additions in the options:
+
+- Fields are named as text (`value: v`, `by: series`); `"= …"` is an expression over the row `d` (`value: "= d.v * 1.8
+  + 32"`, `by: {part: "= d.hour < 12 ? 'am' : 'pm'"}`, an expression in `by` needs a name).
+- Reducers of `outputs` by name: `count`, `sum`, `mean`, `min`, `max`, `median`, `first`, `last`, `delta`, `ratio`,
+  `variance`, `deviation`, or `{quantile: 0.9}`.
+- `rollingWindow` `size` may be a duration (`24h`): rows at the dataset's step, its `resample` (or statistics period,
+  or the one of the dataset it derives from); without one, give a row count.
+- `binTimeX` `interval`: `minute`, `hour`, `day`, `week` (from Monday) or `month`, in local time (a DST day has 23 or 25
+  hours).
+
+What each transform outputs:
+
+| Transform | Rows |
+| --- | --- |
+| `rollingWindow` | every input row, with its `outputs` over the window of `size` rows (`by`, `orderBy`, `anchor`, `partial`) |
+| `cumulative` | every input row, with its `outputs` over all rows so far (`by`, `orderBy`) |
+| `normalize` | every row with a value, with `normalized` (or `as`): the value over the group's `basis` (`sum`, `max`, `extent`, `first`, `last`) |
+| `binX` / `binY` | one row per bin: `x`, `x1`, `x2` (or `y`, `y1`, `y2`), the `by` fields, and `value` (the count) or your `outputs` |
+| `binTimeX` | one row per calendar interval: `x`, `x1`, `x2` (Dates), the `by` fields, and `value` (the count) or your `outputs` |
+| `groupBy` | one row per group: the `by` fields and the `outputs` |
+| `rank` | every row with a value, with `rank` (or `as`) |
+| `select` | the selected input rows (`first`, `last`, `min`, `max` of `value`, per `by` group) |
+| `fold` | one row per row and field of `fields`, with `key` and `value` (or `as: {key, value}`) |
+| `stackRowsY` | every row with `x`, `y`, `y1`, `y2`, `z`: stacked endpoints for `barY`/`areaY` with `y1`/`y2` |
+| `waterfall` | every row with a value, with `delta`, `start`, `end` and `kind` (`increase`, `decrease`); with `total: true` a last row of `kind: total` |
+
+Rows also carry `source` and `sourceIndexes` (TanStack's lineage). Rows a transform makes with a time `t` (e.g.
+`groupBy: {by: {t: date}, …}`) get the derived fields they lack, so `day` and `weekday` axes keep working; rows with `t`,
+or with `x1`/`x2` dates (`binTimeX`), sit on the time axis like any other.
+
+### Derived datasets (`from:`)
+
+`from: other` starts from the final rows of another dataset (after its own pipeline) and applies only this dataset's
+`filter` and `pipeline`; `names`, `unit` and `units` label its fields in the tooltip. A source (`history`, `statistics`,
+`list`, `forecast`, `rows`) or row options (`transform`, `resample`, …) next to `from` are an error, as are datasets
+deriving from each other. The base dataset can be drawn too:
+
+```yaml
+type: custom:chart-grammar-card
+name: Bedroom, 30 days
+span: 30d
+data:
+  bedroom: {history: sensor.bedroom_temperature, resample: 1h}
+  histogram:
+    from: bedroom
+    pipeline:
+      - binX: {value: v, thresholds: 20, outputs: {count: {reduce: count}}}
+    unit: h
+marks:
+  - rect: {data: histogram, x1: x1, x2: x2, y1: '= 0', y2: count, fill: '#a78bfa'}
+```
 
 ## `marks`: layers
 
@@ -196,6 +340,10 @@ facet: {data: rooms, by: series, columns: 3, minWidth: 140, gap: 12, axes: outer
 tooltip:
   title: "= at('defrost') ? 'Defrosting' : 'Heating ' + fmt(at('hz'), 0) + ' Hz'"
 ```
+
+An axis type is inferred from the first mark with a field on that axis (dates: `time`; text, or numbers on category
+marks such as `cell` and `barY`: `band`; else `linear`), else from the first `"= …"` channel on it (`x: "= new
+Date(…)"`), else from a rule's `values` (`ruleX` at now).
 
 `tooltip.title` receives `x` (the hovered time), `at('dataset')` (the dataset's `v` at that time; `at('dataset',
 'field')` for another field; for intervals the interval row containing `x`, or null) and `points` (`markId` = the
