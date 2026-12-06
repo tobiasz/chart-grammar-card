@@ -61,7 +61,32 @@ export const STYLE = `
   ha-card:hover .actions.overlay .action, .actions.overlay .action:focus-visible,
   .actions.overlay .action[aria-pressed="true"] { opacity: 1; }
   @media (hover: none) { .actions.overlay .action { opacity: 1; } }
+  .actions.overlay .action.zoom-reset { opacity: 1; }
+  .header.with-actions.two { padding-right: 100px; }
   .chart[hidden], .table[hidden] { display: none; }
+  /* interactions.zoom: vertical swipes scroll the page, the rest (horizontal, pinch) is the chart's. */
+  .chart.zoomable { touch-action: pan-y; }
+  .chart.zoomed svg.ts-chart { cursor: grab; }
+  .chart.brushable svg.ts-chart { cursor: crosshair; }
+  .brush { position: absolute; z-index: 1; pointer-events: none; box-sizing: border-box;
+    background: rgba(127, 127, 127, 0.16); border: solid var(--primary-color, #03a9f4); border-width: 0 1px; }
+  .brush[hidden] { display: none; }
+  /* legend.toggle: a button per series. */
+  .series-legend { font: 12px/1.2 var(--ha-font-family-body, Roboto, sans-serif); color: var(--primary-text-color); }
+  .series-legend-label { align-self: end; font-size: 11px; font-weight: 600; color: var(--secondary-text-color); }
+  .series-legend-label[hidden] { display: none; }
+  .series-legend-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0);
+    white-space: nowrap; }
+  .series-toggle { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: flex-start;
+    gap: 6px; min-width: 0; height: 28px; margin: 0; padding: 0 10px; font: inherit; color: inherit; cursor: pointer;
+    background: transparent; border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.3)); border-radius: 14px; }
+  .series-toggle:hover { background: rgba(127, 127, 127, 0.12); }
+  .series-toggle:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: 1px; }
+  .series-toggle[aria-pressed="false"] { color: var(--secondary-text-color); border-style: dashed; }
+  .series-toggle[aria-pressed="false"] .series-name { text-decoration: line-through; }
+  .series-toggle[aria-pressed="false"] .series-swatch { opacity: 0.45; }
+  .series-swatch { flex: 0 0 auto; display: inline-flex; }
+  .series-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* Inset by a margin, not padding: sticky headers stick to the edge of the scrolled box, with nothing above them. */
   .table { box-sizing: content-box; overflow: auto; margin: 4px 12px 10px; padding: 0; color: var(--primary-text-color);
     font: 13px/1.4 var(--ha-font-family-body, Roboto, sans-serif); font-variant-numeric: tabular-nums;
@@ -83,11 +108,14 @@ export const STYLE = `
 // The table view button's icon: a table (drawn here, no icon font needed), in the button's text color.
 const TABLE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4.5 5.5h15v13h-15z M4.5 10h15 M4.5 14.25h15 M10 5.5v13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"></path></svg>';
 
+// The reset zoom button's icon: a magnifier with a minus (drawn here as the table icon).
+const RESET_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10.5 4.75a5.75 5.75 0 1 0 0 11.5a5.75 5.75 0 1 0 0-11.5z M14.6 14.6l4.9 4.9 M7.75 10.5h5.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path></svg>';
+
 /**
  * The card's shadow DOM: header (icon, name), the corner (error badge, buttons), header states, the chart area and
  * the table view in its place. The corner comes before the chart, so its buttons come first in the tab order.
  */
 export const TEMPLATE = `<style>${STYLE}</style><ha-card>
       <div class="header"><div class="icon"><ha-icon></ha-icon></div><div class="name"></div></div>
-      <div class="actions"><div class="badge" hidden></div><button class="action table-toggle" type="button" aria-pressed="false" hidden>${TABLE_ICON}</button></div>
+      <div class="actions"><div class="badge" hidden></div><button class="action table-toggle" type="button" aria-pressed="false" hidden>${TABLE_ICON}</button><button class="action zoom-reset" type="button" hidden>${RESET_ICON}</button></div>
       <div class="states"></div><div class="chart"></div><div class="table" role="region" tabindex="0" hidden></div></ha-card>`;

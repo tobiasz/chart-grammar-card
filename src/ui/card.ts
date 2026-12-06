@@ -21,28 +21,38 @@
 //   draw, so on every refresh and rebuild but never on hover. The table button in the corner switches the chart
 //   area to the table view of the same build and back (a second press, or Escape in the table); a draw while the
 //   table is open redraws the table. The chart host stays mounted, hidden, while the table is shown.
+// - Interactions (interactions.ts) live with the chart host. The zoom window, the series hidden from the legend and
+//   the sync group's membership are the card's: zoom and hidden series survive refreshes, live updates and
+//   reattachment (not setConfig); the zoom follows a window that moved on (followWindow). A zoom gesture redraws once
+//   per animation frame, without describing the chart again. A card in a sync group joins it when it mounts its
+//   chart and leaves when it destroys it.
 //
 // Members starting with "_" are internal; the lifecycle tests read some of them.
 
-import { type ChartHost, mountChart } from '@tanstack/charts';
+import { type ChartHost, type ChartKey, type ChartPoint, mountChart } from '@tanstack/charts';
 import { ForecastFeed } from '../application/forecasts.ts';
 import { advanceRecorded, buildDatasets, fetchRecorded, type LiveState, type Recorded } from '../application/load-datasets.ts';
 import { createFormatter } from '../adapters/format.ts';
 import { type Hass, homeAssistantEntities, homeAssistantForecasts, homeAssistantHistory } from '../adapters/home-assistant.ts';
-import { ChartBuilder } from '../adapters/tanstack/chart-builder.ts';
+import { ChartBuilder, type ChartView } from '../adapters/tanstack/chart-builder.ts';
+import { stepCursorHost, syncBinding } from '../adapters/tanstack/cursor.ts';
 import { tanstackTransforms } from '../adapters/tanstack/transforms.ts';
 import { textsFor } from '../adapters/texts.ts';
 import {
-  type CardConfig, descriptionOption, type ForecastKey, forecastKeys, listEntities, liveHistory, parseCardConfig,
-  stateEntities, tableOption,
+  type CardConfig, descriptionOption, type ForecastKey, forecastKeys, type Interactions, interactionOptions,
+  listEntities, liveHistory, parseCardConfig, stateEntities, tableOption,
 } from '../domain/config.ts';
 import { ownValue } from '../domain/objects.ts';
 import type { Datasets } from '../domain/rows.ts';
 import { type ChartWindow, chartWindow, parseDuration } from '../domain/time.ts';
+import { followWindow, sameWindow, zoomedWindow, type ZoomWindow } from '../domain/zoom.ts';
 import { CARD_TAG, CSS_PREFIX } from '../names.ts';
 import { errorText } from './error-text.ts';
+import type { ZoomFrame } from './gestures.ts';
 import { Header } from './header.ts';
+import { ChartInteractions, type InteractionsCard } from './interactions.ts';
 import { TEMPLATE } from './styles.ts';
+import { joinSync, type SyncMembership } from './sync.ts';
 import { TableView } from './table-view.ts';
 import { themeFromCss } from './theme.ts';
 
@@ -99,6 +109,22 @@ export class ChartGrammarCard extends HTMLElement {
   _timer: ReturnType<typeof setInterval> | null = null;
   _attached = false;
   _themeKey: string | undefined = undefined;
+  /** The x zoom window (interactions.zoom); null: the whole window. */
+  _zoom: ZoomWindow | null = null;
+  /** The x extent of the last draw, which the zoom window lies in. */
+  _zoomExtent: ZoomWindow | null = null;
+  /** The first draw of a config shows `scales.x.viewport` as written; the card's zoom starts from what it shows. */
+  _zoomAdopted = false;
+  /** A zoom gesture's redraw waiting for the next animation frame. */
+  _zoomPending = false;
+  /** Series hidden from the legend (legend.toggle), by value. */
+  _hidden = new Set<string>();
+  _sync: SyncMembership | null = null;
+  _interactions: ChartInteractions | null = null;
+  /** The chart's description of the last full draw (a zoom redraw keeps it). */
+  _description = '';
+  /** The sync cursor's host extension: one per card, as TanStack requires (cursor.ts). */
+  readonly _cursorHost = stepCursorHost(() => this._zoom);
 
   static getStubConfig(): CardConfig {
     return {
@@ -123,6 +149,10 @@ export class ChartGrammarCard extends HTMLElement {
     this._stateEntities = live ? stateEntities(config.data) : [];
     this._historyEntities = live ? [...liveHistory(config.data).keys()] : [];
     this._liveStates = [];
+    this._zoom = null;
+    this._zoomExtent = null;
+    this._zoomAdopted = false;
+    this._hidden = new Set();
     this._build(config);
     this._header?.render(this._hass);
     this._syncForecasts();
@@ -305,7 +335,11 @@ export class ChartGrammarCard extends HTMLElement {
   _destroyHost(): void {
     const host = this._host;
     this._host = null;
+    this._interactions?.destroy();
+    this._interactions = null;
     if (host) host.destroy();
+    this._sync?.leave();
+    this._sync = null;
   }
 
   _part(selector: string): HTMLElement {
@@ -336,7 +370,8 @@ export class ChartGrammarCard extends HTMLElement {
   // The corner and the table view of a new shadow DOM: the button shows once a chart is drawn (it needs a build).
   _buildTable(c: CardConfig): void {
     const header = Boolean(c.name || c.icon);
-    this._part('.header').className = `header${tableOption(c) ? ' with-actions' : ''}`;
+    const buttons = Number(tableOption(c)) + Number(interactionOptions(c).zoom);
+    this._part('.header').className = `header${buttons ? ' with-actions' : ''}${buttons > 1 ? ' two' : ''}`;
     this._part('.actions').className = `actions${header ? '' : ' overlay'}`;
     const box = this._part('.table');
     box.className = `table${header ? '' : ' overlay'}`;
@@ -354,6 +389,7 @@ export class ChartGrammarCard extends HTMLElement {
     box.addEventListener('keydown', escape);
     this._tableView = new TableView(box);
     this._tableOpen = false;
+    this._part('.zoom-reset').addEventListener('click', () => this._resetZoom());
   }
 
   // The table view in place of the chart, or the chart again; only over a drawn chart.
@@ -430,12 +466,21 @@ export class ChartGrammarCard extends HTMLElement {
   }
 
   // Draws the kept rows; a detached card only keeps them (mounting would register document listeners).
-  _render(): void {
+  // `zoomed`: a zoom redraw, which keeps the description of the last full draw.
+  _render(zoomed = false): void {
     const c = this._config;
     if (!this._attached || !this._data || !this._range || !c || !this.shadowRoot) return;
     const box = this._part('.chart');
     try {
       const fmt = createFormatter(this._hass?.locale);
+      const interactions = interactionOptions(c);
+      if (interactions.sync && !this._sync) this._sync = joinSync(interactions.sync, box);
+      const view: ChartView = {
+        ...(interactions.zoom && this._zoomAdopted ? { zoom: this._zoom } : {}),
+        hidden: this._hidden,
+        onLegendToggle: (value, visible) => this._toggleSeries(value, visible),
+        cursor: this._sync ? syncBinding(this._cursorHost, this._sync.controller, interactions.pin) : null,
+      };
       const builder = new ChartBuilder({
         config: c,
         data: this._data,
@@ -445,34 +490,136 @@ export class ChartGrammarCard extends HTMLElement {
         fmt,
         theme: themeFromCss(this),
         customMarks: ChartGrammarCard.customMarks(),
+        view,
       });
       const definition = builder.build();
       const texts = textsFor(fmt.language);
       const described = descriptionOption(c);
-      const ariaDescription = described.kind === 'text' ? described.text : described.kind === 'auto' ? builder.description() : '';
+      if (!zoomed) {
+        const auto = described.kind === 'auto' ? `${builder.description()}${interactions.zoom ? ` ${texts.zoomKeys}` : ''}` : '';
+        this._description = described.kind === 'text' ? described.text : auto;
+      }
+      const ariaDescription = this._description;
       const options = {
         definition,
         height: c.height || DEFAULT_HEIGHT,
         initialWidth: box.clientWidth || 600,
         ariaLabel: c.name || texts.chart,
         ...(ariaDescription ? { ariaDescription } : {}),
+        onFocusChange: (point: ChartPoint | null) => this._interactions?.focused(point),
       };
-      box.className = `chart${c.guides === false ? ' edge' : ''}`;
+      box.className = this._chartClass(c, interactions);
       if (this._host) this._host.update(options);
       else {
         box.replaceChildren();
         this._host = mountChart(box, options);
+        this._interactions = new ChartInteractions(this._interactionsCard(box, interactions));
       }
       this._builder = builder;
       const toggle = this._part('.table-toggle');
       toggle.hidden = !tableOption(c);
       toggle.setAttribute('aria-label', texts.table);
       toggle.title = texts.table;
-      if (this._tableOpen) this._drawTable();
+      if (this._tableOpen && !zoomed) this._drawTable();
       this._setBadge(this._fetchError ?? this._forecastError);
+      this._afterDraw(c, interactions, texts.resetZoom);
     } catch (e) {
       this._showError(e);
     }
+  }
+
+  _chartClass(c: CardConfig, interactions: Interactions): string {
+    const zoom = interactions.zoom ? ` zoomable${this._zoom ? ' zoomed' : ''}${interactions.brush ? ' brushable' : ''}` : '';
+    return `chart${c.guides === false ? ' edge' : ''}${zoom}`;
+  }
+
+  // After a draw: the zoom starts from the viewport the first draw showed, and follows a window that moved on; the
+  // reset button shows while zoomed. A changed window draws once more.
+  _afterDraw(c: CardConfig, interactions: Interactions, resetText: string): void {
+    const reset = this._part('.zoom-reset');
+    reset.setAttribute('aria-label', resetText);
+    reset.title = resetText;
+    if (interactions.zoom) {
+      const frame = this._zoomFrame();
+      let next: ZoomWindow | null = null;
+      if (frame) {
+        if (!this._zoomAdopted) this._zoom = zoomedWindow(frame.window, frame.extent);
+        next = this._zoom && this._zoomExtent ? followWindow(this._zoom, this._zoomExtent, frame.extent) : zoomedWindow(this._zoom, frame.extent);
+      }
+      this._zoomAdopted = true;
+      this._zoomExtent = frame?.extent ?? null;
+      const changed = !sameWindow(next, this._zoom);
+      this._zoom = next;
+      if (changed) {
+        this._render(true);
+        return;
+      }
+    }
+    this._part('.chart').className = this._chartClass(c, interactions);
+    reset.hidden = !interactions.zoom || !this._zoom;
+  }
+
+  /** The plot and its zoom in the chart on screen; null without a continuous x axis. */
+  _zoomFrame(): ZoomFrame | null {
+    const scene = this._host?.getScene();
+    const x = scene?.scales['x'];
+    if (!scene || !x || !x.invert) return null;
+    const ends = (values: readonly unknown[]): ZoomWindow | null => {
+      const [a, b] = values.map((v) => (v instanceof Date ? v.getTime() : typeof v === 'number' ? v : Number.NaN));
+      if (a === undefined || b === undefined || !Number.isFinite(a) || !Number.isFinite(b) || a === b) return null;
+      return [Math.min(a, b), Math.max(a, b)];
+    };
+    const extent = ends(x.viewport?.contentDomain ?? x.domain);
+    if (!extent) return null;
+    const { chart } = scene;
+    return {
+      plotX: chart.x, plotY: chart.y, plotWidth: chart.width, plotHeight: chart.height, extent,
+      window: (x.viewport && ends(x.viewport.domain)) || extent,
+    };
+  }
+
+  // A gesture's window: drawn on the next animation frame (one draw per frame however many events come).
+  _setZoom(w: ZoomWindow | null): void {
+    this._zoom = w && this._zoomExtent ? zoomedWindow(w, this._zoomExtent) : null;
+    if (this._zoomPending) return;
+    this._zoomPending = true;
+    requestAnimationFrame(() => {
+      this._zoomPending = false;
+      if (this._host) this._render(true);
+    });
+  }
+
+  // The reset button: the whole window, and the keyboard focus on the chart (the button hides).
+  _resetZoom(): void {
+    this._setZoom(null);
+    const svg = Array.from(this._part('.chart').children).find((n) => n.tagName.toLowerCase() === 'svg') as HTMLElement | undefined;
+    svg?.focus();
+  }
+
+  // A legend button: the series hidden or shown, drawn again at once.
+  _toggleSeries(value: ChartKey, visible: boolean): void {
+    if (visible) this._hidden.delete(String(value));
+    else this._hidden.add(String(value));
+    this._render();
+  }
+
+  // Home Assistant's more-info dialog, as its own cards open it.
+  _moreInfo(entityId: string): void {
+    this.dispatchEvent(new CustomEvent('hass-more-info', { bubbles: true, composed: true, detail: { entityId } }));
+  }
+
+  _interactionsCard(box: HTMLElement, options: Interactions): InteractionsCard {
+    return {
+      box,
+      options,
+      host: () => this._host,
+      frame: () => (options.zoom ? this._zoomFrame() : null),
+      setZoom: (w) => this._setZoom(w),
+      cursor: () => this._sync?.controller ?? null,
+      entityOf: (point) => this._builder?.entityOf(point) ?? null,
+      known: (entity) => ownValue(this._hass?.states, entity) !== undefined,
+      moreInfo: (entity) => this._moreInfo(entity),
+    };
   }
 
   _setBadge(e: unknown): void {

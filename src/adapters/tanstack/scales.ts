@@ -352,9 +352,18 @@ function positionScale(
   if (s.side !== undefined) out.side = s.side;
   if (target.id !== 'x' && target.id !== 'y') out.channel = axis;
   // The card's zoom (interactions.zoom) on x, else the viewport as written.
-  const viewport = target.id === 'x' && ctx.view.zoom !== undefined ? zoomViewport(ctx.view.zoom, type) : s.viewport;
+  const viewport = target.id === 'x' && ctx.view.zoom !== undefined ? zoomViewport(ctx.view.zoom, type) : writtenViewport(s.viewport, type);
   if (viewport !== undefined && viewport !== null) out.viewport = asTanStackOptions(viewport);
   return out;
+}
+
+// A viewport as written in YAML: on a time axis its domain ends are times as the axis domain takes them (ISO text or
+// epoch ms); everything else goes to TanStack as written.
+function writtenViewport(v: unknown, type: ScaleType): unknown {
+  if ((type !== 'time' && type !== 'utc') || !v || typeof v !== 'object') return v;
+  const domain = (v as { domain?: unknown }).domain;
+  if (!Array.isArray(domain)) return v;
+  return { ...v, domain: domain.map((d: unknown) => (typeof d === 'string' || typeof d === 'number' ? new Date(d) : d)) };
 }
 
 // The zoom window as TanStack's axis viewport: dates on a time axis, numbers on a linear one; none on other axes.
