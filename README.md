@@ -108,6 +108,9 @@ color: {range: ['#8b7cf6']}       # color scale and legend
 # facet: {by: series}             # small multiples
 # tooltip: false                  # or {title: "= x.toLocaleTimeString()"}
 # guides: false                   # no axes at all (sparkline)
+accessibility:                    # see Accessibility
+  description: auto               # the chart in words for screen readers (default); a text of your own; false
+  table: true                     # a button in the corner shows the values as a table (default); false: no button
 # margin, clip, theme, focus      # passed to TanStack (focus: group-x by default with lines, or nearest)
 ```
 
@@ -149,7 +152,9 @@ Options for every dataset:
 - `pipeline: [{rollingWindow: {…}}]`: TanStack transforms over the rows; see [Pipelines](#pipelines-pipeline).
 - Order: `transform`, then `resample`, then `filter`, then `pipeline`.
 - `names: {sensor.x: Living room}` (or `{column: label}`), `unit`, `units: {column: kW}`: labels and units for the
-  tooltip (by default from the entity).
+  tooltip (by default from the entity). The entity's unit is the unit of `v` (and of a wide row's columns); fields a
+  pipeline adds (`share`, `avg24`, `total`) show the mark's `unit`, else `units` of that field, else the dataset's
+  `unit`, and no unit without one: a normalized share is not in kWh. (Before 0.6 they showed the entity's unit.)
 - `span: 7d`: a shorter window for this dataset, counted back from where its data ends (now, or the window end).
 - `offset: -1d`: data from a window one day earlier, laid over the current window (row times shifted by the calendar),
   e.g. "today next to yesterday" in one tooltip. Takes a sign and the units of `span` (`-7d`, `+1h`, `-1y`: this year
@@ -368,7 +373,7 @@ Card additions (removed before the mark is handed to TanStack):
 | `gradient: true` / `[0.45, 0.02]` | fills `areaY`/`areaX` with a gradient in the `fill`/`stroke` color, from the bottom of the area to its top |
 | `x: full` / `y: full` | a `rect` or band across the whole width / height (e.g. periods when a device ran) |
 | `decorative: true` | no pointer target (backgrounds, bands) |
-| `label`, `unit`, `precision` | label, unit and decimals in the tooltip (`precision: {series name: 2}` per series); units are written as Home Assistant writes them (see [Theming](#theming)) |
+| `label`, `unit`, `precision` | label, unit and decimals in the tooltip and the table view (`precision: {series name: 2}` per series); units are written as Home Assistant writes them (see [Theming](#theming)); without `unit`, `v` has the entity's unit and other fields the dataset's |
 | `tooltip: "= …"` / `false` | a custom tooltip line (`d` row, `p` point, [`fmt`](#formats-and-fmt)), or no line |
 
 An `areaY` of one series without `y1` fills to the bottom of the y axis, as in apexcharts-card: from 0 when the axis
@@ -496,6 +501,54 @@ window.chartGrammarCard.marks.threshold = (rows, opts, { tc }) => tc.ruleY([opts
 marks:
   - threshold: {value: 24}
 ```
+
+## Accessibility
+
+The chart is an image with a name and a description for screen readers, keyboard focus on its points and a table of
+its values, in the language and number format of the user's profile (English and Polish; other languages read
+English, with their own numbers and dates).
+
+- **Name**: the card's `name` (or "Chart").
+- **Description** (`accessibility.description: auto`, the default): the window and every series with its lowest and
+  highest value, its unit and its value now, e.g. "Last 24 hours. humidity: 38 to 50%, now 47%." (Polish: "Ostatnie
+  24 godziny. humidity: od 38 do 50%, teraz 47%."). Series over time get "now" while the window holds now and their
+  dataset has no `offset`; after five series it says how many more there are. It is made on every draw (each refresh
+  and live update), never on hover. A `definition` is described by its window. Give a text of your own
+  (`description: Flow and return of the heat pump`) or none (`description: false`).
+- **Keyboard**: Tab reaches the table button, then the chart; the arrow keys move between points and the tooltip
+  follows (it is read out too). The tooltip adds to what the chart shows: everything in it is in the table.
+- **Table view** (`accessibility.table: true`, the default): the button in the card's top right corner (over the chart
+  when the card has no header, shown on hover and focus) switches the chart area to a table and back; Escape in the
+  table brings the chart back. The table has a row per time (per category for bars on a category axis, per bin for a
+  histogram, per day of a heatmap with a column per hour) and a column per series, with its unit in the header and
+  its values as the tooltip writes them (raw states of several entities hold until they change, as in the tooltip);
+  facets add their cell to a series' name. It shows the latest 500 rows (the caption says how many there are), every
+  series and the whole window, and is as high as the chart (at least 150 px), scrolling inside. It is drawn again with
+  every draw while it is open.
+
+Lines differ by more than their color when you make them: dashes (`strokeDasharray`) and widths (`strokeWidth`) are
+TanStack options of `lineY`, and when one line of a legend is dashed, the legend draws every line's swatch as a short
+line in its own dash. Labels at the ends of lines need no legend at all: a dataset derived with `select` (the last row)
+and a `text` mark:
+
+```yaml
+type: custom:chart-grammar-card
+name: Outdoor, today vs yesterday
+span: {length: 24h, start: day}
+data:
+  today: {history: sensor.outdoor_temperature, resample: 30min}
+  yesterday: {history: sensor.outdoor_temperature, resample: 30min, offset: -1d}
+  today_end: {from: today, pipeline: [{select: {select: last}}]}
+  yesterday_end: {from: yesterday, pipeline: [{select: {select: last}}]}
+marks:
+  - lineY: {data: yesterday, x: t, y: v, stroke: '#94a3b8', strokeDasharray: '4 4', curve: smooth, label: yesterday, unit: '°C'}
+  - lineY: {data: today, x: t, y: v, stroke: '#fb923c', strokeWidth: 2.5, curve: smooth, label: today, unit: '°C'}
+  - text: {data: yesterday_end, x: t, y: v, text: "= 'yesterday'", fill: '#94a3b8', anchor: end, dy: 14, decorative: true}
+  - text: {data: today_end, x: t, y: v, text: "= 'today'", fill: '#fb923c', anchor: start, dx: 6, decorative: true}
+```
+
+A heatmap's color has its numbers in the table view; on large cells a `text` mark can write them too
+(`text: {data: energy, x: hour, y: day, text: "= fmt(d.v, 1)", decorative: true}`).
 
 ## Theming
 

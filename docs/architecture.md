@@ -20,7 +20,9 @@ src/
   vocabulary (mark, curve, scale, transform, reducer and interval names, forecast types), the checks with the
   messages users see (`parseCardConfig`, `checkDatasets`: sources, `from:` and its cycles) and the readers that
   give every option one meaning (`resampleOptions`, `intervalStates`, `entitiesOf`, `sourceOf`, `datasetOrder`,
-  `rowStep`, …). `time.ts` (durations, local calendar periods, the chart window, `parseTime` for times in data),
+  `rowStep`, …). `time.ts` (durations, local calendar periods, the chart window and `windowWords`, the window as words
+  describe it, `parseTime` for times in data), `table.ts` (the grid of the table view: series merged into rows by
+  key, pivot columns, step-wise fill, the row cap, each series' extent and value now),
   `rows.ts` (row shapes and derived fields), `states.ts`, `resample.ts` and `intervals.ts` turn recorded states
   into rows; `lists.ts` turns list items (attributes, forecasts) into rows; `pipeline.ts` resolves the card's
   additions in transform options (accessors, reducer names, durations as row counts, local calendar intervals)
@@ -38,16 +40,21 @@ src/
   Home Assistant's wire format or TanStack's types.
 - **adapters**: `home-assistant.ts` implements the Home Assistant ports over `hass.callWS` (compressed history,
   statistics), `hass.connection.subscribeMessage` (`weather/subscribe_forecast`) and `hass.states`; `format.ts`
-  is the Intl formatter for `hass.locale`. `tanstack/transforms.ts` is the `TransformRunner` on TanStack's
+  is the Intl formatter for `hass.locale`; `texts.ts` holds every text the card shows or announces, one record per
+  language (English for others). `tanstack/transforms.ts` is the `TransformRunner` on TanStack's
   transforms and reducers. `tanstack/` builds the chart:
   `chart-builder.ts` picks the definition, facet or spec path; `spec.ts` assembles one spec from `marks.ts`
   (with `series.ts` for automatic `z`, `mark-data.ts` for rows and labels and `area-baseline.ts` for areas that fill
   to the bottom of their axis, read from the resolved scale in TanStack's `resolveLayout`), `scales.ts` (x, y and
   named scales alike, with `local-time-scale.ts`), `color.ts` and `tooltip.ts`; `facet.ts` and `definition.ts` are the other two paths;
+  `data-series.ts` reads the built marks as series (every value as the tooltip writes it, through `pointParts`) and
+  `accessible.ts` turns them into the description and the table view's model (`ChartBuilder.description`, `table`);
   `context.ts` holds what every part reads and the two named loose boundaries (`AnyMark`, `asTanStackOptions`).
 - **ui**: `card.ts` is the element's lifecycle (config, hass updates, one fetch at a time, refresh timer, forecast
   subscriptions while attached and connected, rebuilds from the kept recorder answers when a forecast arrives or a
-  history, state or list entity changes, throttled, with live history states appended, chart host); `header.ts`, `styles.ts`, `theme.ts` and `error-text.ts` are its parts. The
+  history, state or list entity changes, throttled, with live history states appended, chart host, its name and
+  description, the table button and view); `header.ts`, `styles.ts`, `theme.ts`, `table-view.ts` and `error-text.ts`
+  are its parts. The
   card composes the layers: it loads datasets with the Home Assistant ports and the TanStack transform runner and
   hands the rows to `ChartBuilder`.
 
@@ -81,13 +88,17 @@ implements. Adapters never import the UI. `test/architecture.test.ts` checks thi
   (`adapters/tanstack/scales.ts`); the switch there is exhaustive, so the compiler points at what is missing.
 - **A curve**: its name in `CURVE_NAMES` and its d3 curve in `CURVES` (`adapters/tanstack/marks.ts`), a record
   over all names.
+- **A text the user sees** (a button label, an announcement): its key in `Texts` and in every language's record
+  (`adapters/texts.ts`); the UI reads `textsFor(language)` with the formatter's language. A button in the card's
+  corner goes into `.actions` (`ui/styles.ts`), after the error badge.
 
 ## Tests
 
 `test/` mirrors `src/`: `domain/`, `application/` (through the Home Assistant adapter over a fake websocket),
 `adapters/` (the forecast subscription races, every pipeline transform on TanStack), `ui/` (the element in a
 minimal DOM, `test/fixtures/dom.ts`, with a recording chart host: fetches, forecast subscriptions, list rebuilds,
-live history),
+live history, the table view),
 `examples.test.ts` (every card in `examples/`, README.md and MIGRATION.md against the fake Home Assistant in
-`test/fixtures/fake-hass.js`, which stays JavaScript for the demo page) and `dist.test.ts` (the built bundle in
+`test/fixtures/fake-hass.js`, which stays JavaScript for the demo page; each card's description and table view, which
+holds the value of every tooltip line) and `dist.test.ts` (the built bundle in
 the same DOM). `npm test` runs them in three time zones.
