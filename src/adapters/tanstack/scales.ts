@@ -11,12 +11,12 @@ import {
   type DomainEnd, isDatalessMarkName, isFetchedDataset, markEntry, type MarkOptionsConfig, type ScaleConfig,
   type ScaleType, scaleType,
 } from '../../domain/config.ts';
-import { compileChartExpression } from '../../domain/expression.ts';
+import { compileChartExpression, isExpression } from '../../domain/expression.ts';
 import { ownValue } from '../../domain/objects.ts';
 import type { Datasets } from '../../domain/rows.ts';
 import type { Formatter } from '../format.ts';
 import { asTanStackOptions, type CardContext, channel, formatOf } from './context.ts';
-import { defaultDataset, fieldName, fieldValue, markDatasetKey, markRows } from './mark-data.ts';
+import { defaultDataset, fieldName, fieldValue, markDatasetKey, markRows, rowAccessor } from './mark-data.ts';
 import type { Layers } from './marks.ts';
 
 // Default y tick spacing in px. TanStack's default (1 tick per 48 px, at least 2) leaves 2 ticks on the default
@@ -69,7 +69,8 @@ function scaleFactory(ctx: CardContext, type: ScaleType): ScaleFactory {
 /** Values of an axis field from the first mark that has one: it picks the default scale type and categories. */
 interface AxisSample {
   name: string;
-  field: string;
+  /** The field, or null for an "= …" channel. */
+  field: string | null;
   values: unknown[];
   key: string | null;
 }
@@ -105,6 +106,18 @@ function sample(ctx: CardContext, axis: 'x' | 'y', data: Datasets): AxisSample |
     if (!rows) continue;
     const values = rows.map((r) => (r ? fieldValue(r, field) : r)).filter((v) => v != null);
     if (values.length) return { name, field, values, key: markDatasetKey(ctx, o) };
+  }
+  // No mark names a field on the axis: the first "= …" channel on it decides (x: "= new Date(…)" is a time axis).
+  for (const [name, o] of dataMarks(ctx)) {
+    const read = rowAccessor(ctx, [o[axis], o[`${axis}1`], o[`${axis}2`]].find(isExpression));
+    const rows = read && rowsOrNull(ctx, o, data);
+    if (!read || !rows) continue;
+    try {
+      const values = rows.map(read).filter((v) => v != null);
+      if (values.length) return { name, field: null, values, key: markDatasetKey(ctx, o) };
+    } catch {
+      // the mark reports it
+    }
   }
   return null;
 }
@@ -190,7 +203,8 @@ function axisDomain(
   if (faceted && axis === 'y' && type === 'linear') {
     // Every cell gets the same y domain: the extent of the whole faceted dataset.
     const rows = ownValue(ctx.data, ctx.config.facet?.data ?? defaultDataset(ctx.config)) || [];
-    const values = rows.map((r) => r[found.field]).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    const field = found.field;
+    const values = field === null ? [] : rows.map((r) => r[field]).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
     if (values.length) return [Math.min(...values), Math.max(...values)];
   }
   return undefined;

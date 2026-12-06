@@ -356,3 +356,42 @@ describe('definition escape hatch', () => {
     assert.equal(fmt, '1,3', 'fmt is the number formatter');
   });
 });
+
+describe('lists, forecasts and derived datasets on the chart', () => {
+  it('takes the axis type from an "= …" channel when no mark names a field on it', () => {
+    const data = { p: series([0.2, 0.3]).map((r) => ({ ...r, end: new Date(+(r['t'] as Date) + H) })) };
+    const config: CardConfig = {
+      data: { p: { list: 'sensor.price', attribute: 'raw_today' } },
+      marks: [
+        { barY: { data: 'p', x: '= new Date((+d.t + +d.end) / 2)', y: 'v', fill: "= d.v > 0.25 ? '#f87171' : '#34d399'" } },
+        { ruleX: { values: '= [new Date(range.now)]', decorative: true } },
+      ],
+    };
+    const { scene, svg } = build(config, data);
+    assert.deepEqual(domainOf(scene, 'x').map(Number), [RANGE.start, RANGE.end], 'a time axis over the window');
+    assert.deepEqual(scene.points.filter((p) => p.markId === 'm0').map((p) => +p.xValue), [START + H / 2, START + 1.5 * H]);
+    assert.match(svg, /#f87171/i);
+    assert.match(svg, /#34d399/i);
+  });
+
+  it('labels and units of lists, forecasts and derived datasets come from their names, units and unit', () => {
+    const lines = (config: CardConfig, data: Datasets): (string | undefined)[] => {
+      const spec = builder(config, data).spec();
+      const scene = tc.createChartScene(tc.defineChart(spec), { width: 600, height: 220 });
+      return scene.points.map((p) => tooltipOf(spec)([p]).split('\n').at(-1));
+    };
+    const histogram: CardConfig = {
+      data: { base: { history: 'sensor.t' }, hist: { from: 'base', names: { count: 'hours' }, units: { count: 'h' } } },
+      marks: [{ rect: { data: 'hist', x1: 'x1', x2: 'x2', y1: '= 0', y2: 'count' } }],
+    };
+    assert.deepEqual(lines(histogram, { hist: [{ x1: 18, x2: 19, count: 5 }] }), ['hours: 5 h']);
+    const forecast: CardConfig = { data: { f: { forecast: 'weather.home', unit: '°C' } }, marks: [{ dot: { data: 'f', x: 't', y: 'temperature', label: 'forecast' } }] };
+    assert.deepEqual(lines(forecast, { f: series([3]).map((r) => ({ ...r, temperature: 3 })) }), ['forecast: 3 °C']);
+  });
+
+  it('covers every hour of the window on a category axis over a list dataset', () => {
+    const data = { p: series([1, 2, 3]) };
+    const { scene } = build({ data: { p: { list: 'sensor.price', attribute: 'raw_today' } }, marks: [{ barY: { data: 'p', x: 'hour', y: 'v' } }] }, data);
+    assert.equal(domainOf(scene, 'x').length, 24);
+  });
+});
