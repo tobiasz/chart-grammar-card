@@ -1,9 +1,10 @@
 // The Home Assistant side of the ports: history and statistics over the websocket (hass.callWS), weather
-// forecasts by subscription (hass.connection), entity names, units and attributes from hass.states. Also the parts
-// of the `hass` object the card reads.
+// forecasts by subscription (hass.connection), entity names, units, attributes and current states from hass.states.
+// Also the parts of the `hass` object the card reads.
 
 import type {
-  EntityInfo, ForecastItem, ForecastSource, HistoryQuery, HistorySource, RecordedState, StatisticPoint, StatisticsQuery,
+  EntityInfo, EntityState, ForecastItem, ForecastSource, HistoryQuery, HistorySource, RecordedState, StatisticPoint,
+  StatisticsQuery,
 } from '../application/ports.ts';
 import { isRecord, ownValue } from '../domain/objects.ts';
 import type { LocaleSettings } from './format.ts';
@@ -11,6 +12,9 @@ import type { LocaleSettings } from './format.ts';
 export interface HassEntity {
   state: string;
   attributes?: Readonly<Record<string, unknown>>;
+  /** ISO 8601 times of the last state change and of the last update (state or attributes). */
+  last_changed?: string;
+  last_updated?: string;
 }
 
 /** The parts of home-assistant-js-websocket's Connection the card uses. */
@@ -94,9 +98,21 @@ export function homeAssistantHistory(hass: Hass): HistorySource {
   };
 }
 
+// A state object of hass.states, decoded; a missing time is NaN (last_updated defaults to last_changed, as in Home
+// Assistant's own state objects).
+function decodeEntityState(st: HassEntity): EntityState {
+  const lastChanged = Date.parse(String(st.last_changed ?? ''));
+  const lastUpdated = st.last_updated === undefined ? lastChanged : Date.parse(String(st.last_updated));
+  return { state: st.state, attributes: isRecord(st.attributes) ? st.attributes : {}, lastChanged, lastUpdated };
+}
+
 export function homeAssistantEntities(hass: Pick<Hass, 'states'> | null | undefined): EntityInfo {
   const attribute = (entity: string, name: string): unknown => ownValue(ownValue(hass?.states, entity)?.attributes, name);
   return {
+    state: (entity) => {
+      const st = ownValue(hass?.states, entity);
+      return isRecord(st) ? decodeEntityState(st) : undefined;
+    },
     friendlyName: (entity) => {
       const name = attribute(entity, 'friendly_name');
       return name ? String(name) : undefined;

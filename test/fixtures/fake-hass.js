@@ -15,7 +15,8 @@
 //                                      is not supported, as with many weather integrations)
 // Lists in attributes, as integrations keep them: a Nordpool-style price sensor (raw_today / raw_tomorrow of
 // {start, end, value}, tomorrow from 13:00), a price map {"<ISO time>": value}, a tariff with local times without
-// offset ({dtime: "2026-12-06 00:15:00", price}) and Solcast-style PV forecasts (detailedForecast).
+// offset ({dtime: "2026-12-06 00:15:00", price}) and Solcast-style PV forecasts (detailedForecast). A month forecast
+// sensor projects the house energy of the month so far onto the whole month (a `state:` dataset).
 // Every websocket message is recorded in `hass.calls`; running forecast subscriptions in `hass.subscriptions`.
 
 const MIN = 6e4;
@@ -313,6 +314,10 @@ function entities() {
       step: H, value: solcastTotal(1), dynamicAttributes: solcast(1),
       attributes: { friendly_name: 'Solar forecast tomorrow', unit_of_measurement: 'kWh', device_class: 'energy' },
     },
+    'sensor.house_energy_month_forecast': {
+      step: H, monthForecast: 'sensor.house_energy',
+      attributes: { friendly_name: 'House energy this month, forecast', unit_of_measurement: 'kWh', device_class: 'energy' },
+    },
     'weather.home': {
       step: H, value: condition, forecast: FORECASTS,
       dynamicAttributes: (t) => {
@@ -400,10 +405,18 @@ export function createFakeHass({ now = () => Date.now(), language = 'en' } = {})
     return p + integrate(power, anchor + k * H, t);
   };
 
+  // The energy of the month so far, projected onto the whole month (at least a day of it counted).
+  const monthForecast = (meter, t) => {
+    const d = new Date(t);
+    const start = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+    const end = new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime();
+    return round((cumulative(meter, t) - cumulative(meter, start)) * (end - start) / Math.max(t - start, D), 1);
+  };
   // The state at time t: the last sample at or before t (sensors report every `step`).
   const valueAt = (id, t) => {
     const e = all[id];
     const g = Math.floor(t / e.step) * e.step;
+    if (e.monthForecast) return monthForecast(e.monthForecast, g);
     return e.energy ? round(e.energy.meter + cumulative(id, g), 2) : e.value(g);
   };
   const attributesAt = (id, t) => ({ ...all[id].attributes, ...(all[id].dynamicAttributes ? all[id].dynamicAttributes(t) : {}) });
@@ -459,7 +472,7 @@ export function createFakeHass({ now = () => Date.now(), language = 'en' } = {})
     const out = {};
     for (const id of msg.statistic_ids || []) {
       const e = all[id];
-      if (!e || (!e.energy && Number.isNaN(Number(e.value(start))))) continue;
+      if (!e || (!e.energy && (!e.value || Number.isNaN(Number(e.value(start)))))) continue;
       const rows = [];
       // Short periods start at or after start_time; longer ones start at the period containing it.
       let s = periodStart(period, start);

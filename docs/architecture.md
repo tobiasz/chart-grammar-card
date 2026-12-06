@@ -28,11 +28,11 @@ src/
   `transform`, `filter`, `fields`, pipeline accessors, header transforms, `definition`).
 - **application**: `load-datasets.ts` is the use case, in two steps so the card can rebuild without querying:
   `fetchRecorded` asks the recorder (one history query per offset, statistics per dataset, all in parallel) and
-  `buildDatasets` turns its answers, the current list attributes and the latest forecasts into rows per dataset
-  (dataset `span` and `offset`; long and wide rows; `filter`, then the pipeline; derived datasets in dependency
-  order). `pipeline.ts` runs a dataset's steps; `forecasts.ts` (`ForecastFeed`) keeps one forecast subscription
+  `buildDatasets` turns its answers, the current list attributes and states and the latest forecasts into rows per
+  dataset (dataset `span` and `offset`; long and wide rows; `filter`, then the pipeline; derived datasets in
+  dependency order). `pipeline.ts` runs a dataset's steps; `forecasts.ts` (`ForecastFeed`) keeps one forecast subscription
   per entity and type and the latest forecast of each. They talk to the outside only through `ports.ts`:
-  `HistorySource` (recorded states, statistics periods), `EntityInfo` (names, units, current attributes),
+  `HistorySource` (recorded states, statistics periods), `EntityInfo` (names, units, current attributes and states),
   `ForecastSource` (forecast subscriptions) and `TransformRunner` (one pipeline step), in decoded shapes, not
   Home Assistant's wire format or TanStack's types.
 - **adapters**: `home-assistant.ts` implements the Home Assistant ports over `hass.callWS` (compressed history,
@@ -63,11 +63,11 @@ implements. Adapters never import the UI. `test/architecture.test.ts` checks thi
   (`domain/config.ts`), its handling in `adapters/tanstack/marks.ts` (and `tooltip.ts` if the tooltip reads it),
   and its name in `CARD_OPTIONS` there, so it is not passed to TanStack. A TanStack option needs nothing: options
   go to the mark function as written. A new TanStack mark goes into `MARK_NAMES`.
-- **A dataset source** (besides `history`, `statistics`, `rows`, `list`, `forecast`): its option in
+- **A dataset source** (besides `history`, `statistics`, `rows`, `list`, `forecast`, `state`): its option in
   `DatasetConfig` and `SOURCES` (`domain/config.ts`, with its checks in `checkDatasets`), a port method
   (`application/ports.ts`: a query on `HistorySource` when the recorder answers it, so `fetchRecorded` asks for it;
-  something current like `EntityInfo.attribute` or a subscription like `ForecastSource` when it changes on its
-  own) with its Home Assistant implementation in `adapters/home-assistant.ts`, and its rows in `sourceRows`
+  something current like `EntityInfo.attribute` and `EntityInfo.state`, or a subscription like `ForecastSource`,
+  when it changes on its own) with its Home Assistant implementation in `adapters/home-assistant.ts`, and its rows in `sourceRows`
   (`application/load-datasets.ts`); pure steps (decoding, mapping items, aggregating) go into `domain/`. A source
   that changes by itself also needs the card to rebuild (`ui/card.ts`: `_rebuild`), and `datasetWindow` decides
   whether its data ends at now (recorded data) or at the window end (lists, forecasts).

@@ -128,6 +128,7 @@ Every key is a dataset name; a mark picks one with `data: name` (without `data` 
 | `rows: [{low: 40, high: 55}]` | literal rows |
 | `list: sensor.x` + `attribute: raw_today`, `fields: {t: start, v: value}` | a list kept in the entity's attributes now (prices, PV forecasts), into the future; see [Lists](#lists-in-attributes-list) |
 | `forecast: weather.home` + `type: hourly` | the weather entity's forecast (`hourly`, `daily`, `twice_daily`): `{t, temperature, condition, …}`; see [Forecasts](#weather-forecasts-forecast) |
+| `state: sensor.x` (or a list) | one row per entity from its current state: `{t: now, v, state, last_changed, last_updated, attributes…}`; see [Current states](#current-states-state) |
 | `from: other` | the final rows of the dataset `other`, with this dataset's `filter` and `pipeline`; see [Derived datasets](#derived-datasets-from) |
 
 Options for every dataset:
@@ -156,7 +157,7 @@ Rows with a time `t` also get derived fields: `hour` (0–23), `day` (localized,
 name), `month` (the localized short month with its year: "Dec 2026", "gru 2026", "déc. 2026"), `year` (a number) and
 `date` (local midnight). The year is part of `month`, so a window of more than 12 months still has one slot per month.
 A heatmap is just `cell: {x: hour, y: day, color: v}`, monthly bars `barY: {x: month, y: v}`. For `history`,
-`statistics`, `list` and `forecast` datasets (and those derived from them), a category axis on `day`, `hour`,
+`statistics`, `list`, `forecast` and `state` datasets (and those derived from them), a category axis on `day`, `hour`,
 `weekday`, `month` or `year` covers the whole window, with or without data: 24 hours, 7 weekdays from Monday, and a
 slot for every local day, month or year the window touches (`span: {length: 14d, end: day}` = 14 slots; a rolling
 `span: 14d` that does not start at midnight touches 15 days, a rolling `span: 12mo` 13 months). Derived fields come
@@ -219,6 +220,33 @@ is (`temperature`, `templow`, `precipitation`, `precipitation_probability`, `hum
 the derived fields, `entity` and `series`. There is no `v` unless `fields` maps one (`{v: temperature}`). `type`:
 `hourly` (default), `daily` or `twice_daily`, as far as the weather integration offers them; hourly forecasts have no
 `templow`, so a low–high band comes from the daily forecast.
+
+### Current states (`state:`)
+
+A `state:` dataset has one row per entity: its state now, as `hass.states` holds it. A month's energy forecast drawn as
+a bar next to the monthly statistics, a marker at the current value, a sensor's attributes as a small table of bars:
+
+```yaml
+type: custom:chart-grammar-card
+name: Energy this month
+span: {length: 6mo, end: month}
+data:
+  months: {statistics: sensor.house_energy, period: month, stat: change}
+  forecast: {state: sensor.house_energy_month_forecast}
+marks:
+  - barY: {data: forecast, x: month, y: v, fill: '#a78bfa', fillOpacity: 0.3, label: forecast, unit: kWh, precision: 0}
+  - barY: {data: months, x: month, y: v, fill: '#8b7cf6', inset: 6, label: so far, unit: kWh, precision: 0}
+```
+
+- Rows: `t` (now), `v` (the state as a number, or a gap for `on`, `unavailable`, …), `state` (as it is),
+  `last_changed` and `last_updated` (Dates), every attribute under its own name, the derived fields, `entity` and
+  `series`. `fields` maps output fields as in [lists](#lists-in-attributes-list) (`fields: {v: "= d.forecast_kwh"}`);
+  `transform`, `filter` and `pipeline` work as for other datasets.
+- `t` is now, not `last_changed`: a current state holds now, while it may have last changed days ago, outside the
+  window, which would drop the row or put this month's value on an old day. Map `fields: {t: last_changed}` for
+  that time instead. A window that ended before now (`span: {…, offset: -1d}`) has no state rows.
+- The tooltip shows `v` in the entity's unit. When the entity changes, the card redraws from its new state, without a
+  query.
 
 ### Pipelines (`pipeline:`)
 

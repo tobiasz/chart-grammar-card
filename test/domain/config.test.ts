@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   type CardConfig, datasetOrder, forecastKeys, isFetchedDataset, listEntities, parseCardConfig, rowStep, sourceOf,
+  stateEntities,
 } from '../../src/domain/config.ts';
 
 const H = 36e5;
@@ -17,6 +18,7 @@ describe('dataset checks', () => {
       s: { statistics: ['sensor.a', 'sensor.b'], period: 'day' },
       l: { list: 'sensor.price', attribute: ['raw_today', 'raw_tomorrow'], fields: { t: 'start', v: '= d.value' } },
       f: { forecast: 'weather.home', type: 'daily' },
+      st: { state: ['sensor.a', 'sensor.b'], fields: { v: '= d.forecast' } },
       r: { rows: [{ y: 1 }] },
       hist: { from: 'h', filter: 'v > 0', pipeline: [{ binX: { value: 'v' } }], names: { count: 'hours' }, unit: 'h', units: {} },
     }));
@@ -24,7 +26,7 @@ describe('dataset checks', () => {
   });
 
   it('rejects a source or row options together with from:', () => {
-    for (const option of ['history', 'statistics', 'list', 'forecast', 'rows']) {
+    for (const option of ['history', 'statistics', 'list', 'forecast', 'state', 'rows']) {
       assert.throws(() => parseCardConfig(card({ a: { history: 'sensor.a' }, b: { from: 'a', [option]: 'sensor.x' } })),
         new RegExp(`^Error: dataset "b": ${option}: cannot be combined with from: \\(a derived dataset takes filter, pipeline, names, unit, units\\)$`));
     }
@@ -44,6 +46,8 @@ describe('dataset checks', () => {
   it('keeps list and forecast alone, and checks their options', () => {
     assert.throws(() => parseCardConfig(card({ a: { list: 'sensor.a', attribute: 'x', history: 'sensor.a' } })), /dataset "a": one source per dataset, not history: and list:/);
     assert.throws(() => parseCardConfig(card({ a: { forecast: 'weather.home', rows: [] } })), /one source per dataset, not rows: and forecast:/);
+    assert.throws(() => parseCardConfig(card({ a: { state: 'sensor.a', history: 'sensor.a' } })), /one source per dataset, not history: and state:/);
+    assert.throws(() => parseCardConfig(card({ a: { state: { x: 'sensor.a' } } })), /dataset "a": state: takes an entity or a list of entities/);
     assert.throws(() => parseCardConfig(card({ a: { list: 'sensor.a' } })), /dataset "a": list: needs attribute: \(the attribute holding the list\)/);
     assert.throws(() => parseCardConfig(card({ a: { list: { p: 'sensor.a' }, attribute: 'x' } })), /dataset "a": list: takes an entity or a list of entities/);
     assert.throws(() => parseCardConfig(card({ a: { forecast: 'weather.home', type: 'weekly' } })), /unknown forecast type "weekly" \(hourly, daily, twice_daily\)/);
@@ -99,6 +103,7 @@ describe('dataset readers', () => {
       n: null,
     });
     assert.deepEqual(listEntities(d), ['sensor.price', 'sensor.solar_today']);
+    assert.deepEqual(stateEntities(data({ a: { state: 'sensor.x' }, b: { state: ['sensor.x', 'sensor.y'] }, c: { list: 'sensor.z', attribute: 'x' } })), ['sensor.x', 'sensor.y']);
     assert.deepEqual(forecastKeys(d), [
       { entity: 'weather.home', type: 'hourly' }, { entity: 'weather.cabin', type: 'hourly' }, { entity: 'weather.home', type: 'daily' },
     ]);
@@ -107,10 +112,10 @@ describe('dataset readers', () => {
   it('treats lists, forecasts and datasets derived from fetched ones as fetched (window-wide categories)', () => {
     const d = data({
       h: { history: 'sensor.a' }, l: { list: 'sensor.p', attribute: 'x' }, f: { forecast: 'weather.home' }, r: { rows: [] },
-      fromH: { from: 'h' }, fromR: { from: 'r' }, loop: { from: 'loop' },
+      s: { state: 'sensor.a' }, fromH: { from: 'h' }, fromR: { from: 'r' }, loop: { from: 'loop' },
     });
     const fetched = Object.keys(d ?? {}).filter((k) => isFetchedDataset(d, k));
-    assert.deepEqual(fetched, ['h', 'l', 'f', 'fromH']);
+    assert.deepEqual(fetched, ['h', 'l', 'f', 's', 'fromH']);
     assert.equal(isFetchedDataset(d, null), false);
   });
 });

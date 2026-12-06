@@ -54,9 +54,12 @@ export function datasetMeta(ctx: CardContext, key: string): DatasetMeta {
   const source = dataset.history || dataset.statistics;
   const meta: DatasetMeta = { ...emptyMeta(), unit: dataset.unit };
   if (!source) {
-    // Lists, forecasts, derived and literal rows: labels and units by field, as configured.
+    // Lists, forecasts, states, derived and literal rows: labels and units by field, as configured.
     for (const [field, label] of Object.entries(dataset.names || {})) meta.labels[field] = label;
     for (const [field, unit] of Object.entries(dataset.units || {})) meta.units[field] = unit;
+    // The `v` of a state is the entity's state, in the entity's unit.
+    const states = dataset.state === undefined ? [] : entitiesOf(dataset.state).list;
+    if (meta.unit === undefined && states.length === 1 && states[0] !== undefined) meta.unit = ctx.entities.unit(states[0]);
     return meta;
   }
   const { list, columns } = entitiesOf(source);

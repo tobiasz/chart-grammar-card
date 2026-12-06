@@ -9,11 +9,12 @@
 //     fixed:  {rows: [{y: 24}]}                                                 # literal rows
 //     price:  {list: sensor.price, attribute: [raw_today, raw_tomorrow], fields: {t: start, v: value}}
 //     sky:    {forecast: weather.home, type: hourly}                            # {t, temperature, condition, …}
+//     now:    {state: sensor.forecast_month}                                   # {t: now, v, state, attributes…}
 //     avg:    {from: temp, pipeline: [{rollingWindow: {size: 24h, outputs: {…}}}]}   # derived from `temp`
 //
 // Two steps, so the card can rebuild without querying: fetchRecorded asks the recorder (datasets with the same
 // `offset` share one history query; statistics per dataset; all in parallel), buildDatasets turns its answers and
-// what is known now (list attributes, the latest forecasts) into rows. The window end may lie in the future
+// what is known now (list attributes, current states, the latest forecasts) into rows. The window end may lie in the future
 // (`span: {end: day}`): recorded data stops at now and the rest of the axis stays empty, lists and forecasts fill it.
 // Order per dataset: transform, then resample, then filter, then pipeline; a derived dataset (`from:`) starts from
 // the final rows of its base and has only filter and pipeline.
@@ -25,7 +26,7 @@ import {
 import { compileRowFilter, compileValueTransform, type TransformRow } from '../domain/expression.ts';
 import { intervalsOf } from '../domain/intervals.ts';
 import { attributeItems, compileFields, type FieldsConfig, type Item, itemRows } from '../domain/lists.ts';
-import { isRecord, ownValue } from '../domain/objects.ts';
+import { hasOwn, isRecord, ownValue, setOwn } from '../domain/objects.ts';
 import { resample } from '../domain/resample.ts';
 import { type DateLabels, type Datasets, numberOrNull, type Row, sharedDates, valueRows, wideRows } from '../domain/rows.ts';
 import { holdLastState, numericPoints, type Point, statesFrom, type TimedState } from '../domain/states.ts';
@@ -122,8 +123,8 @@ export async function fetchRecorded(datasets: DatasetsConfig, window: ChartWindo
 }
 
 /**
- * Rows of every dataset: from the recorder's answers, the entities' attributes and the latest forecasts, in
- * dependency order (`from:`), each with its filter and pipeline. Keys follow the config.
+ * Rows of every dataset: from the recorder's answers, the entities' attributes and states and the latest forecasts,
+ * in dependency order (`from:`), each with its filter and pipeline. Keys follow the config.
  */
 export function buildDatasets(datasets: DatasetsConfig, recorded: Recorded, deps: BuildDeps): Datasets {
   const planned = new Map(plan(datasets, recorded.window).map((p) => [p.key, p]));
@@ -159,6 +160,7 @@ function sourceRows(
     case 'statistics': return d.statistics ? statisticsRows(p, d.statistics, recorded.statistics.get(p.key), deps, dateOf) : [];
     case 'list': return listRows(p, deps, dateOf);
     case 'forecast': return forecastRows(p, deps, dateOf);
+    case 'state': return stateRows(p, deps, dateOf, recorded.window.now);
     case 'from': return built.get(String(d.from)) ?? [];
     case null: return [];
   }
@@ -320,6 +322,22 @@ function forecastRows({ dataset, window: w }: Planned, deps: BuildDeps, dateOf: 
   return itemSourceRows(dataset, w, deps, dateOf, fields, (entity) => (deps.forecasts?.(entity, type) ?? []).filter(isRecord));
 }
 
+// The rows of the entities' current states: one per entity, at now (when a current state holds; a state that last
+// changed days ago is still the state now), with the state as `v` (a number or a gap) and as `state` (as it is),
+// `last_changed` and `last_updated` (Dates) and every attribute.
+function stateRows({ dataset, window: w }: Planned, deps: BuildDeps, dateOf: (t: number) => Date, now: number): Row[] {
+  const fields = compileFields(dataset.fields);
+  return itemSourceRows(dataset, w, deps, dateOf, fields, (entity) => {
+    const st = deps.entities.state(entity);
+    if (!st) return [];
+    const item: Record<string, unknown> = {};
+    const time = (t: number): Date | null => (Number.isFinite(t) ? new Date(t) : null);
+    const own: [string, unknown][] = [['t', now], ['v', st.state], ['state', st.state], ['last_changed', time(st.lastChanged)], ['last_updated', time(st.lastUpdated)]];
+    for (const [key, v] of [...own, ...Object.entries(st.attributes)]) if (!hasOwn(item, key)) setOwn(item, key, v);
+    return [item];
+  });
+}
+
 function itemSourceRows(
   dataset: DatasetConfig,
   w: DatasetWindow,
@@ -328,7 +346,7 @@ function itemSourceRows(
   fields: ReturnType<typeof compileFields>,
   itemsOf: (entity: string) => readonly Item[],
 ): Row[] {
-  const source = dataset.list ?? dataset.forecast;
+  const source = dataset.list ?? dataset.forecast ?? dataset.state;
   if (source === undefined) return [];
   const series = seriesNamer(dataset, deps.entities);
   const transform = valueTransform(dataset);

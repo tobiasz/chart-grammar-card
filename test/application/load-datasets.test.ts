@@ -572,6 +572,40 @@ describe('list datasets', () => {
   });
 });
 
+describe('state datasets', () => {
+  const NOW = local(2026, 11, 6, 14, 30);
+  const states: TestHass['states'] = {
+    'sensor.forecast': {
+      state: '412.5',
+      attributes: { friendly_name: 'Forecast', unit_of_measurement: 'kWh', expected_by: '2026-12-31', state: 'shadowed' },
+      last_changed: new Date(local(2026, 11, 1, 8)).toISOString(),
+      last_updated: new Date(local(2026, 11, 6, 14)).toISOString(),
+    } as NonNullable<TestHass['states']>[string],
+    'binary_sensor.door': { state: 'on', attributes: { friendly_name: 'Door' } },
+  };
+  const build = <K extends string>(data: Record<K, DatasetConfig>, range = chartWindow({ span: { length: '1y', end: 'month' } }, NOW)) => buildDatasets(data, { window: range, histories: new Map(), statistics: new Map() }, {
+    entities: homeAssistantEntities({ states: states as Hass['states'] }), labels: PL, transforms: tanstackTransforms,
+  }) as Record<K, TestRow[]>;
+
+  it('gives one row per entity from its current state, at now, with every attribute', () => {
+    const d = build({ s: { state: ['sensor.forecast', 'binary_sensor.door', 'sensor.missing'] } });
+    assert.equal(d.s.length, 2, 'no row for an entity without a state');
+    const [forecast, door] = d.s;
+    assert.equal(forecast?.t.getTime(), NOW);
+    assert.deepEqual([forecast?.v, forecast?.state, forecast?.['month'], forecast?.series, forecast?.entity], [412.5, '412.5', 'gru 2026', 'Forecast', 'sensor.forecast']);
+    assert.equal((forecast?.['last_changed'] as Date).getTime(), local(2026, 11, 1, 8));
+    assert.equal((forecast?.['last_updated'] as Date).getTime(), local(2026, 11, 6, 14));
+    assert.deepEqual([forecast?.['expected_by'], forecast?.['unit_of_measurement']], ['2026-12-31', 'kWh']);
+    assert.deepEqual([door?.v, door?.state, door?.['last_changed']], [null, 'on', null], 'a text state is no number; no times known');
+  });
+
+  it('maps fields, transforms v, and has no row in a window that ended before now', () => {
+    const d = build({ s: { state: 'sensor.forecast', fields: { v: '= Number(d.state) / 1000', by: 'expected_by' }, transform: 'v * 2' } });
+    assert.deepEqual([d.s[0]?.v, d.s[0]?.['by']], [0.825, '2026-12-31']);
+    assert.deepEqual(build({ s: { state: 'sensor.forecast' } }, chartWindow({ span: { length: '24h', start: 'day', offset: '-1d' } }, NOW)), { s: [] });
+  });
+});
+
 describe('forecast datasets', () => {
   const NOW = local(2026, 11, 6, 14, 30);
   const hourly = [0, 1, 2].map((h) => ({ datetime: new Date(local(2026, 11, 6, 15 + h)).toISOString(), temperature: 3 - h, condition: 'cloudy', precipitation: 0 }));

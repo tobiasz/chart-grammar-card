@@ -554,6 +554,19 @@ describe('card: list datasets', () => {
     assert.equal(hass.requests.length, 1, 'no history query for list changes');
   });
 
+  it('rebuilds state: datasets when their entity changes, without a query', async () => {
+    const hass = makeHass();
+    const states = { ...hass.states, 'sensor.forecast': { state: '410', attributes: { friendly_name: 'Forecast' } } };
+    const c = card({ data: { s: { state: 'sensor.forecast' } }, marks: [{ dot: { data: 's', x: 't', y: 'v' } }] }, { hass: { ...hass, states } });
+    await settled(c);
+    assert.deepEqual(c._data?.['s']?.map((r) => r['v']), [410]);
+    c.hass = { ...hass, states: { ...states, 'sensor.forecast': { state: '425', attributes: { friendly_name: 'Forecast' } } } };
+    await flush();
+    fireTimeouts();
+    assert.deepEqual(c._data?.['s']?.map((r) => r['v']), [425]);
+    assert.equal(hass.requests.length, 0, 'current states need no query');
+  });
+
   it('a list change during a fetch is built by that fetch', async () => {
     const hass = makeHass({ gated: true });
     const states = { ...hass.states, 'sensor.price': priceEntity([1]) };

@@ -23,7 +23,7 @@ import { createFormatter } from '../adapters/format.ts';
 import { type Hass, homeAssistantEntities, homeAssistantForecasts, homeAssistantHistory } from '../adapters/home-assistant.ts';
 import { ChartBuilder } from '../adapters/tanstack/chart-builder.ts';
 import { tanstackTransforms } from '../adapters/tanstack/transforms.ts';
-import { type CardConfig, type ForecastKey, forecastKeys, listEntities, parseCardConfig } from '../domain/config.ts';
+import { type CardConfig, type ForecastKey, forecastKeys, listEntities, parseCardConfig, stateEntities } from '../domain/config.ts';
 import { ownValue } from '../domain/objects.ts';
 import type { Datasets } from '../domain/rows.ts';
 import { type ChartWindow, chartWindow, parseDuration } from '../domain/time.ts';
@@ -57,7 +57,7 @@ export class ChartGrammarCard extends HTMLElement {
   /** The failure of a forecast subscription, shown until the next one arrives. */
   _forecastError: unknown = null;
   readonly _forecasts = new ForecastFeed(() => this._forecastArrived(), (e, key) => this._forecastFailed(e, key));
-  /** Entities of `list:` datasets: a change of one rebuilds the rows. */
+  /** Entities of `list:` and `state:` datasets: a change of one rebuilds the rows. */
   _listEntities: readonly string[] = [];
   _rebuildTimer: ReturnType<typeof setTimeout> | null = null;
   /** When rows were last built (fetch or rebuild). */
@@ -89,7 +89,7 @@ export class ChartGrammarCard extends HTMLElement {
     this._fetchedAt = 0;
     this._fetchError = null;
     this._forecastError = null;
-    this._listEntities = listEntities(config.data);
+    this._listEntities = [...new Set([...listEntities(config.data), ...stateEntities(config.data)])];
     this._build(config);
     this._header?.render(this._hass);
     this._syncForecasts();

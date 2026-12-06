@@ -1,5 +1,5 @@
-// What loading datasets needs from the outside: recorded history and statistics, entity names and attributes, and
-// weather forecasts, which Home Assistant provides (adapters/home-assistant.ts; the shapes here are its data
+// What loading datasets needs from the outside: recorded history and statistics, entity names, attributes and current
+// states, and weather forecasts, which Home Assistant provides (adapters/home-assistant.ts; the shapes here are its data
 // decoded, not its wire format), and the pipeline's transforms, which TanStack Charts runs
 // (adapters/tanstack/transforms.ts).
 
@@ -47,6 +47,15 @@ export interface HistorySource {
   statistics(query: StatisticsQuery): Promise<Readonly<Record<string, readonly StatisticPoint[]>>>;
 }
 
+/** An entity's current state, decoded. */
+export interface EntityState {
+  state: unknown;
+  attributes: Readonly<Record<string, unknown>>;
+  /** When the state last changed, and when it (or an attribute) was last updated, in ms; NaN when unknown. */
+  lastChanged: number;
+  lastUpdated: number;
+}
+
 export interface EntityInfo {
   /** The entity's display name, if it has one. */
   friendlyName(entity: string): string | undefined;
@@ -54,6 +63,8 @@ export interface EntityInfo {
   unit(entity: string): string | undefined;
   /** The current value of one of the entity's attributes (`list:` datasets read lists from them). */
   attribute(entity: string, name: string): unknown;
+  /** The entity's current state with all its attributes (`state:` datasets, live history); undefined without one. */
+  state(entity: string): EntityState | undefined;
 }
 
 /** One item of a weather forecast: `datetime`, `temperature`, `templow`, `condition`, … as Home Assistant sends it. */

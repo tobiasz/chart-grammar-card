@@ -81,6 +81,8 @@ export interface DatasetConfig {
   list?: string | readonly string[];
   /** Rows from the entities' weather forecast. */
   forecast?: string | readonly string[];
+  /** One row per entity from its current state: {t: now, v, state, last_changed, last_updated, attributes…}. */
+  state?: string | readonly string[];
   /** Forecast type (default hourly). */
   type?: ForecastType;
   /** A derived dataset: the final rows of another dataset, with this one's `filter` and `pipeline`. */
@@ -90,7 +92,7 @@ export interface DatasetConfig {
   when?: StateMatch | readonly StateMatch[];
   /** history: this attribute instead of the state; list: the attribute(s) holding the list, concatenated. */
   attribute?: string | readonly string[];
-  /** list / forecast: output field ← item key, or "= expression" over the item `d`. */
+  /** list / forecast / state: output field ← item key, or "= expression" over the item `d`. */
   fields?: Readonly<Record<string, string>>;
   /** TanStack transforms over the rows, in order, after `filter`. */
   pipeline?: readonly PipelineEntry[];
@@ -339,14 +341,14 @@ export function parseCardConfig(raw: unknown): CardConfig {
 
 // --- Datasets: sources, derived datasets and their order ---------------------------------------------------------
 
-const SOURCES = ['history', 'statistics', 'rows', 'list', 'forecast'] as const;
+const SOURCES = ['history', 'statistics', 'rows', 'list', 'forecast', 'state'] as const;
 export type SourceKind = (typeof SOURCES)[number] | 'from';
 /** Options of a derived dataset (`from:`); everything else shapes a source's rows. */
 const DERIVED_OPTIONS: readonly string[] = ['from', 'filter', 'pipeline', 'names', 'unit', 'units'];
 
 /**
- * Where a dataset's rows come from: literal rows win over history over statistics (as before list, forecast and
- * from existed, which checkDatasets keeps alone); null for none.
+ * Where a dataset's rows come from: literal rows win over history over statistics (as before list, forecast, state
+ * and from existed, which checkDatasets keeps alone); null for none.
  */
 export function sourceOf(dataset: DatasetConfig): SourceKind | null {
   if (dataset.from !== undefined) return 'from';
@@ -362,7 +364,7 @@ export function checkDatasets(datasets: CardConfig['data']): void {
     if (!isRecord(dataset)) throw new Error(`dataset "${key}": expected a mapping of options`);
     const d = dataset as DatasetConfig;
     const given = SOURCES.filter((s) => d[s] !== undefined);
-    const exclusive = given.filter((s) => s === 'list' || s === 'forecast');
+    const exclusive = given.filter((s) => s === 'list' || s === 'forecast' || s === 'state');
     if (d.from !== undefined) {
       if (typeof d.from !== 'string') throw new Error(`dataset "${key}": from: names a dataset`);
       const other = Object.keys(d).filter((option) => !DERIVED_OPTIONS.includes(option));
@@ -378,6 +380,7 @@ export function checkDatasets(datasets: CardConfig['data']): void {
       checkEntities(key, 'list', d.list);
       if (attributesOf(d).length === 0) throw new Error(`dataset "${key}": list: needs attribute: (the attribute holding the list)`);
     }
+    if (d.state !== undefined) checkEntities(key, 'state', d.state);
     if (d.forecast !== undefined) {
       checkEntities(key, 'forecast', d.forecast);
       if (d.type !== undefined && !FORECAST_TYPES.includes(d.type)) {
@@ -481,6 +484,12 @@ export function rowStep(datasets: CardConfig['data'], key: string): CalendarDura
 /** Entities whose attributes `list:` datasets read (the card redraws when one of them changes). */
 export function listEntities(datasets: CardConfig['data']): string[] {
   const all = Object.values(datasets || {}).flatMap((d) => (d?.list !== undefined ? entitiesOf(d.list).list : []));
+  return [...new Set(all)];
+}
+
+/** Entities whose current state `state:` datasets read (the card redraws when one of them changes). */
+export function stateEntities(datasets: CardConfig['data']): string[] {
+  const all = Object.values(datasets || {}).flatMap((d) => (d?.state !== undefined ? entitiesOf(d.state).list : []));
   return [...new Set(all)];
 }
 
@@ -613,7 +622,8 @@ export function headerItemProblem(item: HeaderItemConfig): string | null {
 
 /**
  * True when the dataset `key` comes from Home Assistant over the chart window (history, statistics, a list, a
- * forecast, or a dataset derived from one), so category axes over its derived fields cover the whole window.
+ * forecast, current states, or a dataset derived from one), so category axes over its derived fields cover the
+ * whole window.
  */
 export function isFetchedDataset(datasets: CardConfig['data'], key: string | null): boolean {
   const seen = new Set<string>();

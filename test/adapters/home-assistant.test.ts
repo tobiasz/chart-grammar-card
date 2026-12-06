@@ -45,6 +45,22 @@ describe('home assistant: entities', () => {
     assert.equal(entities.attribute('sensor.p', 'constructor'), undefined);
     assert.equal(homeAssistantEntities(null).attribute('sensor.p', 'x'), undefined);
   });
+
+  it('decodes current states with their times; last_updated defaults to last_changed', () => {
+    const changed = '2026-12-06T08:00:00+00:00';
+    const entities = homeAssistantEntities({
+      states: {
+        'sensor.a': { state: '3', attributes: { x: 1 }, last_changed: changed, last_updated: '2026-12-06T09:00:00Z' },
+        'sensor.b': { state: 'on', last_changed: changed },
+        'sensor.c': { state: '1' },
+      },
+    });
+    assert.deepEqual(entities.state('sensor.a'), { state: '3', attributes: { x: 1 }, lastChanged: Date.UTC(2026, 11, 6, 8), lastUpdated: Date.UTC(2026, 11, 6, 9) });
+    assert.deepEqual(entities.state('sensor.b'), { state: 'on', attributes: {}, lastChanged: Date.UTC(2026, 11, 6, 8), lastUpdated: Date.UTC(2026, 11, 6, 8) });
+    assert.ok(Number.isNaN(entities.state('sensor.c')?.lastUpdated));
+    assert.equal(entities.state('sensor.missing'), undefined);
+    assert.equal(entities.state('constructor'), undefined);
+  });
 });
 
 describe('home assistant: forecasts', () => {
