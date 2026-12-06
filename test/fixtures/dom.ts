@@ -229,15 +229,18 @@ Object.assign(globalThis, {
 /**
  * Lets TanStack's real mountChart run in the shim (test/dist.test.ts): elements get an ownerDocument without a
  * window (no canvas, so text is estimated) whose <template> keeps the SVG markup the host renders instead of
- * parsing it. Returns that markup, newest last; the chart area itself stays empty.
+ * parsing it. Returns that markup, newest last; the chart area keeps only the host's controls (legend buttons) and
+ * a stand-in root the surface paints focus on.
  */
 export function captureChartMarkup(): string[] {
   const markup: string[] = [];
+  const roots = new WeakMap<Element, Element>();
   const ownerDocument = {
     defaultView: undefined,
     fonts: undefined,
     addEventListener() {},
     removeEventListener() {},
+    createElementNS: (_ns: string, tag: string) => new Element(tag),
     createElement(tag: string) {
       if (tag !== 'template') return new Element(tag);
       const template = { content: { firstElementChild: null } };
@@ -249,7 +252,12 @@ export function captureChartMarkup(): string[] {
   Object.assign(Element.prototype, {
     addEventListener() {},
     removeEventListener() {},
-    querySelector: () => null,
+    // The chart's root, as the SVG surface finds it to paint focus (a synced card paints its cursor on mount).
+    querySelector(this: Element, selector: string) {
+      if (selector !== 'svg.ts-chart') return null;
+      roots.set(this, roots.get(this) ?? new Element('svg', 'ts-chart'));
+      return roots.get(this) ?? null;
+    },
     querySelectorAll: () => [],
     getBoundingClientRect(this: Element) {
       return { x: 0, y: 0, top: 0, left: 0, width: this.clientWidth, height: 180, right: this.clientWidth, bottom: 180 };

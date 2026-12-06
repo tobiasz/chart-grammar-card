@@ -171,6 +171,16 @@ function drawSwatch(doc: Document, swatch: HTMLElement, item: LegendItem): void 
   swatch.append(svg);
 }
 
+// The chart's SVG, where the host has one (its getter throws while there is none: SSR-like hosts).
+function surfaceElement(surface: ControlHost['surface']): HTMLElement | undefined {
+  try {
+    const element = surface?.element;
+    return element && typeof element === 'object' ? (element as HTMLElement) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function createLegendControl({ container, surface, setStateFocus }: ControlHost) {
   const doc = container.ownerDocument;
   const root = doc.createElement('div');
@@ -224,7 +234,7 @@ function createLegendControl({ container, surface, setStateFocus }: ControlHost)
       control = next;
       scene = nextScene;
       // The container's padding puts the chart's SVG off its corner: the bounds are in the SVG's coordinates.
-      const svg = surface?.element as HTMLElement | undefined;
+      const svg = surfaceElement(surface);
       const { bounds } = next;
       Object.assign(root.style, {
         left: `${(svg?.offsetLeft ?? 0) + bounds.x}px`,

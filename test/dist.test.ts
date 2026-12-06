@@ -58,6 +58,30 @@ describe('dist/chart-grammar-card.js', () => {
     mock.restoreAll();
   });
 
+  it('draws an interactive card: legend buttons over the chart, in its sync group while mounted', async () => {
+    mock.method(Date, 'now', () => NOW);
+    mock.method(console, 'warn', () => {});
+    const config = load(readFileSync(new URL('../examples/rooms-zoom-sync.yaml', import.meta.url), 'utf8')) as CardConfig;
+    const Card = customElements.get(CARD_TAG) as typeof ChartGrammarCard;
+    const card = new Card();
+    card.setConfig(config);
+    card.connectedCallback();
+    card.hass = createFakeHass({ now: NOW });
+    try {
+      await card._loading;
+      const chart = (card.shadowRoot as unknown as ShadowRoot).querySelector('.chart');
+      assert.equal(chart?.className, 'chart zoomable brushable', chart?.textContent);
+      const legend = chart?.descendants().find((n) => n.className === 'series-legend');
+      assert.ok(legend, 'the legend buttons');
+      assert.deepEqual(legend.children.filter((n) => n.tagName === 'BUTTON').map((b) => b.textContent), ['Living room', 'Bedroom', 'Kitchen']);
+      assert.ok(card._sync, 'in its sync group');
+    } finally {
+      card.disconnectedCallback();
+      mock.restoreAll();
+    }
+    assert.equal(card._sync, null);
+  });
+
   it('subscribes to forecasts and draws them, and ends the subscriptions when detached', async () => {
     mock.method(Date, 'now', () => NOW);
     const config = load(readFileSync(new URL('../examples/weather-forecast.yaml', import.meta.url), 'utf8')) as CardConfig;
