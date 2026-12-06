@@ -197,7 +197,7 @@ describe('legend toggle', () => {
     assert.deepEqual(legendLayout(['today', 'yesterday'], 558), { columns: 2, rows: 1 });
     assert.deepEqual(legendLayout(['a'.repeat(40), 'b', 'c'], 558), { columns: 1, rows: 3 });
     assert.equal(legendHeight(1, false), 36);
-    assert.equal(legendHeight(2, true), 84);
+    assert.equal(legendHeight(2, true), 88);
     const scene = sceneOf(config({ color: { legend: { label: 'Days' } } }), data);
     assert.equal(legendOf(scene).label, 'Days');
     assert.equal(legendOf(scene).bounds.height, legendHeight(1, true));

@@ -79,9 +79,9 @@ export function legendLayout(labels: readonly string[], width: number): { column
   return { columns, rows: Math.ceil(n / columns) };
 }
 
-/** The legend's height: its rows of buttons and its label. */
+/** The legend's height: its rows of buttons and its label (a grid row of its own). */
 export function legendHeight(rows: number, label: boolean): number {
-  return PADDING * 2 + rows * LEGEND_ROW + Math.max(0, rows - 1) * GAP + (label ? LABEL_HEIGHT : 0);
+  return PADDING * 2 + rows * LEGEND_ROW + Math.max(0, rows - 1) * GAP + (label ? LABEL_HEIGHT + GAP : 0);
 }
 
 const valueText = (v: unknown): string => String(v);
@@ -242,6 +242,8 @@ function createLegendControl({ container, surface, setStateFocus }: ControlHost)
         width: `${bounds.width}px`,
         height: `${bounds.height}px`,
         gridTemplateColumns: `repeat(${next.columns}, minmax(0, 1fr))`,
+        // The label's row, then the rows of buttons.
+        gridTemplateRows: next.label ? `${LABEL_HEIGHT}px` : 'none',
         gridAutoRows: `${LEGEND_ROW}px`,
         gap: `${GAP}px`,
         padding: `${PADDING}px 0`,
