@@ -13,12 +13,11 @@ import {
   type ScaleType, scaleType,
 } from '../../domain/config.ts';
 import { compileChartExpression, isExpression } from '../../domain/expression.ts';
-import { ownValue } from '../../domain/objects.ts';
 import type { Datasets } from '../../domain/rows.ts';
 import { type ChartWindow, nextPeriod, startOfPeriod } from '../../domain/time.ts';
 import type { Formatter } from '../format.ts';
 import { asTanStackOptions, type CardContext, channel, formatOf } from './context.ts';
-import { defaultDataset, fieldName, fieldValue, markDatasetKey, markRows, rowAccessor } from './mark-data.ts';
+import { fieldName, fieldValue, markDatasetKey, markRows, rowAccessor } from './mark-data.ts';
 import type { Layers } from './marks.ts';
 
 // Default y tick spacing in px. TanStack's default (1 tick per 48 px, at least 2) leaves 2 ticks on the default
@@ -278,7 +277,7 @@ function resolveLinearDomain(ctx: CardContext, domain: readonly DomainEnd[], tar
   });
 }
 
-// The domain of a scale: from YAML, the window (time x), derived or seen categories, or the facet data (y).
+// The domain of a scale: from YAML, the window (time x), derived or seen categories, or the facet data (linear).
 function axisDomain(
   ctx: CardContext,
   s: ScaleConfig,
@@ -304,11 +303,11 @@ function axisDomain(
     const unique = [...new Set(found.values)];
     return typeof unique[0] === 'number' ? unique.sort((a, b) => Number(a) - Number(b)) : unique;
   }
-  if (faceted && target.id === 'y' && type === 'linear') {
-    // Every cell gets the same y domain: the extent of the whole faceted dataset.
-    const rows = ownValue(ctx.data, ctx.config.facet?.data ?? defaultDataset(ctx.config)) || [];
-    const field = found.field;
-    const values = field === null ? [] : rows.map((r) => r[field]).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  if (faceted && type === 'linear') {
+    // Every cell gets the same domain on each linear scale (x, y, named): the extent of the marks on it over the
+    // whole data. A cell must not infer its own, or the shared outer axes differ (a facet by day with `x: hour`
+    // would span only the hours of a partial first day).
+    const values = axisValues(ctx, target, ctx.data);
     if (values.length) return [Math.min(...values), Math.max(...values)];
   }
   return undefined;

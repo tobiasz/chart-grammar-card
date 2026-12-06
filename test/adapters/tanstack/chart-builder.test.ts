@@ -132,6 +132,29 @@ describe('marks and scales', () => {
     assert.equal(scene.points.length, 4);
   });
 
+  it('shares a linear x domain between facet cells (a facet by day with x: hour)', () => {
+    // A 48 h window from noon: the first and the last cell hold half a day each. With a domain of their own the
+    // cells' outer axes differ, and TanStack refuses to share them.
+    const range = { start: START + 12 * H, end: START + 60 * H, now: START + 60 * H };
+    const rows = Array.from({ length: 48 }, (_, i) => {
+      const t = new Date(range.start + i * H);
+      return { t, v: 20 + (i % 5), hour: t.getHours(), day: PL.day(t), series: 'Kitchen' };
+    });
+    const config: CardConfig = { data: { r: { history: 'a' } }, facet: { by: 'day' }, scales: { x: { type: 'linear' } }, marks: [{ lineY: { x: 'hour', y: 'v' } }] };
+    const { scene } = build(config, { r: rows }, range);
+    assert.equal(scene.points.length, 48);
+    // An hour sits at the same place in every cell: 12:00 → 18:00 spans as much on the first day as on the second.
+    const xOf = (day: number, hour: number): number => {
+      const p = scene.points.find((q) => {
+        const d = q.datum as { t: Date; hour: number };
+        return d.t.getTime() === START + day * 24 * H + hour * H;
+      });
+      assert.ok(p, `day ${day} ${hour}:00`);
+      return p.x;
+    };
+    assert.ok(Math.abs((xOf(0, 18) - xOf(0, 12)) - (xOf(1, 18) - xOf(1, 12))) < 1e-6);
+  });
+
   it('reports unknown marks and datasets', () => {
     assert.throws(() => build({ data: { t: {} }, marks: [{ lineZ: { x: 't' } }] }, { t: [] }), /unknown mark "lineZ"/);
     assert.throws(() => build({ data: { t: {} }, marks: [{ lineY: { data: 'nope' } }] }, { t: [] }), /no dataset "nope"/);
