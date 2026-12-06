@@ -57,4 +57,26 @@ describe('dist/chart-grammar-card.js', () => {
     card.disconnectedCallback();
     mock.restoreAll();
   });
+
+  it('subscribes to forecasts and draws them, and ends the subscriptions when detached', async () => {
+    mock.method(Date, 'now', () => NOW);
+    const config = load(readFileSync(new URL('../examples/weather-forecast.yaml', import.meta.url), 'utf8')) as CardConfig;
+    const Card = customElements.get(CARD_TAG) as typeof ChartGrammarCard;
+    const card = new Card();
+    const hass = createFakeHass({ now: NOW });
+    card.setConfig(config);
+    card.connectedCallback();
+    card.hass = hass;
+    await card._loading;
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    assert.equal(hass.subscriptions.length, 2);
+    const expected = await fetchData(createFakeHass({ now: NOW }), config.data, chartWindow(config, NOW));
+    assert.deepEqual(card._data, expected);
+    assert.ok((card._data?.['hours']?.length ?? 0) > 0);
+    assert.match(markup.at(-1) ?? '', /<path /);
+    card.disconnectedCallback();
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    assert.equal(hass.subscriptions.length, 0);
+    mock.restoreAll();
+  });
 });
