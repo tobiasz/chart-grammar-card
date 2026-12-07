@@ -20,7 +20,7 @@ marks:
   - areaY: {data: typical, x: hour, y1: low, y2: high, curve: smooth, fill: '#60a5fa', fillOpacity: 0.18, decorative: true}
   - lineY: {data: typical, x: hour, y: mean, curve: smooth, stroke: '#60a5fa', strokeWidth: 2.5, label: mean, precision: 2}
 scales:
-  x: {domain: [0, 23], nice: false, ticks: 8, format: "= v + ':00'"}
+  x: {ticks: 8, format: "= v + ':00'"}
   y: {domain: [0, null]}
 tooltip:
   title: "= x + ':00–' + (x + 1) + ':00'"

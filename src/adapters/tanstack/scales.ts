@@ -1,7 +1,7 @@
 // `scales:` → TanStack position scales: x, y and named scales (`yScale: power` on a mark), each over the marks bound
 // to it. Types are inferred from the data (dates: time, text or category marks: band, else linear); time axes span
-// the window; linear domains may end at null (from the data) or at an expression over the data extent; band axes
-// over derived fields cover every slot of the window.
+// the window; linear domains may end at null (from the data) or at an expression over the data extent; axes over
+// derived fields cover every slot of the window (a linear one over `hour`: 0–23).
 
 import type { ChartAxisPresentationOptions, ChartAxisViewportOptions, ChartPositionScaleOptions, InferableScaleLike } from '@tanstack/charts';
 import { scaleBand } from '@tanstack/charts/scales/band';
@@ -30,6 +30,9 @@ const HIDDEN_AXIS_NICE = 5;
 // Cards lower than the default 180 px have plots of 2–3 ticks even at Y_TICK_SPACING: round with 4 instead.
 const DEFAULT_HEIGHT = 180;
 const SMALL_CARD_NICE = 4;
+// A linear axis over the hour of day of fetched rows spans the whole day, whichever hours have data: 0–23, not
+// rounded by `nice` (on a narrow facet cell with 2 ticks it would stretch 23 to 40).
+const HOURS_OF_DAY: readonly number[] = [0, 23];
 // Marks whose numeric x/y means categories (band scale) by default.
 const CATEGORY_MARKS: readonly string[] = ['cell', 'barY', 'barX', 'bandX', 'bandY', 'tickX', 'tickY'];
 
@@ -265,6 +268,11 @@ function periods({ start, end }: ChartWindow, unit: 'day' | 'month' | 'year', la
   return { values: [...dates.keys()], dates };
 }
 
+// The derived `hour` of fetched rows (history / statistics) on the scale: the user's own rows keep their extent.
+function isDerivedHour(ctx: CardContext, found: AxisSample | null): boolean {
+  return found?.field === 'hour' && isFetchedDataset(ctx.config.data, found.key);
+}
+
 // `domain: [0, null]` (end from the data) or `["= min - 5", "= max + 5"]` (expressions over the data extent of the
 // marks on the scale).
 function resolveLinearDomain(ctx: CardContext, domain: readonly DomainEnd[], target: ScaleTarget, data: Datasets): unknown[] {
@@ -278,7 +286,8 @@ function resolveLinearDomain(ctx: CardContext, domain: readonly DomainEnd[], tar
   });
 }
 
-// The domain of a scale: from YAML, the window (time x), derived or seen categories, or the facet data (linear).
+// The domain of a scale: from YAML, the window (time x), derived or seen categories, the hours of the day (linear
+// over a derived `hour`), or the facet data (linear).
 function axisDomain(
   ctx: CardContext,
   s: ScaleConfig,
@@ -297,6 +306,7 @@ function axisDomain(
     domain = resolveLinearDomain(ctx, s.domain, target, data);
   }
   if (domain || !found) return domain;
+  if (type === 'linear' && isDerivedHour(ctx, found)) return HOURS_OF_DAY;
   if (type === 'band' || type === 'point') {
     // Values outside the derived slots (should not happen) still get a slot rather than vanishing.
     if (derived) return [...derived.values, ...new Set(found.values.filter((v) => !derived.values.includes(v)))];
@@ -344,7 +354,7 @@ function positionScale(
   const derived = type === 'band' || type === 'point' ? derivedSlots(ctx, found) : null;
   const out: ChartPositionScaleOptions = { scale: scaleInput(factory, axisDomain(ctx, s, type, target, found, data, faceted, derived), s.padding) };
   out.axis = axisOptions(ctx, s, type, axis, derived?.dates ?? null);
-  if (type === 'linear') out.nice = niceOption(ctx, s, out.axis, axis);
+  if (type === 'linear') out.nice = !s.domain && s.nice === undefined && isDerivedHour(ctx, found) ? false : niceOption(ctx, s, out.axis, axis);
   else if (s.nice !== undefined) out.nice = s.nice;
   if (target.id === 'y' && type === 'linear') out.grid = s.grid ?? true;
   else if (s.grid !== undefined) out.grid = s.grid;

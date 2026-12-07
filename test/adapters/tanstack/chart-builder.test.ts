@@ -179,6 +179,37 @@ describe('marks and scales', () => {
     assert.ok(Math.abs((xOf(0, 18) - xOf(0, 12)) - (xOf(1, 18) - xOf(1, 12))) < 1e-6);
   });
 
+  it('spans the whole day on a linear hour axis of fetched rows, without nice', () => {
+    // Today until 14:00: the line ends at 14:00 of a 0–23 axis, as a time axis spans the window.
+    const today = Array.from({ length: 15 }, (_, i) => ({ t: new Date(START + i * H), v: 20 + i / 10, hour: i, series: 'Kitchen' }));
+    const line = (scales: CardConfig['scales'] = {}): CardConfig => ({ data: { r: { history: 'a' } }, scales, marks: [{ lineY: { x: 'hour', y: 'v' } }] });
+    assert.deepEqual(domainOf(build(line(), { r: today }).scene, 'x'), [0, 23]);
+    // A narrow facet cell (2 ticks) rounded 0–23 to 0–40 with nice.
+    const days = Array.from({ length: 72 }, (_, i) => {
+      const t = new Date(START - 2 * 24 * H + i * H);
+      return { t, v: 20 + (i % 5), hour: t.getHours(), day: PL.day(t), series: 'Kitchen' };
+    });
+    const range = { start: START - 2 * 24 * H, end: START + 24 * H, now: START + 24 * H };
+    const faceted: CardConfig = { ...line({ x: { type: 'linear' } }), facet: { by: 'day', columns: 3 } };
+    type Node = { key?: unknown; kind?: string; children?: readonly Node[] };
+    const xTicks = (nodes: readonly Node[] | undefined, out: number[] = []): number[] => {
+      for (const n of nodes ?? []) {
+        const m = n.kind === 'label' ? /^x-tick-label:number:(.+)$/.exec(String(n.key)) : null;
+        if (m) out.push(Number(m[1]));
+        xTicks(n.children, out);
+      }
+      return out;
+    };
+    const ticks = xTicks(build(faceted, { r: days }, range).scene.nodes as readonly Node[]);
+    assert.ok(ticks.length >= 3, 'tick labels under each cell');
+    assert.deepEqual([Math.min(...ticks), Math.max(...ticks)], [0, 20]);
+    // A domain or nice as written wins; the user's own rows keep their extent.
+    assert.deepEqual(domainOf(build(line({ x: { domain: [6, 18] } }), { r: today }).scene, 'x'), [6, 18]);
+    assert.deepEqual(domainOf(build(line({ x: { nice: true } }), { r: today }).scene, 'x'), [0, 25]);
+    const own: CardConfig = { data: { r: { rows: [] } }, marks: [{ lineY: { x: 'hour', y: 'v' } }] };
+    assert.deepEqual(domainOf(build(own, { r: today.slice(2) }).scene, 'x'), [2, 14]);
+  });
+
   it('reports unknown marks and datasets', () => {
     assert.throws(() => build({ data: { t: {} }, marks: [{ lineZ: { x: 't' } }] }, { t: [] }), /unknown mark "lineZ"/);
     assert.throws(() => build({ data: { t: {} }, marks: [{ lineY: { data: 'nope' } }] }, { t: [] }), /no dataset "nope"/);

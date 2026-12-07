@@ -182,9 +182,10 @@ A heatmap is just `cell: {x: hour, y: day, color: v}`, monthly bars `barY: {x: m
 `statistics`, `list`, `forecast` and `state` datasets (and those derived from them), a category axis on `day`, `hour`,
 `weekday`, `month` or `year` covers the whole window, with or without data: 24 hours, 7 weekdays from Monday, and a
 slot for every local day, month or year the window touches (`span: {length: 14d, end: day}` = 14 slots; a rolling
-`span: 14d` that does not start at midnight touches 15 days, a rolling `span: 12mo` 13 months). Derived fields come
-from the row's time on the axis: with `offset: -1y`, last year's January sits in this year's January slot. `rows`,
-`values` and literal data keep their own values (first-seen order, numbers ascending).
+`span: 14d` that does not start at midnight touches 15 days, a rolling `span: 12mo` 13 months). A line or area on
+`x: hour` (a linear axis) spans 0–23 the same way, not rounded by `nice`, unless `scales.x` sets a `domain` or `nice`.
+Derived fields come from the row's time on the axis: with `offset: -1y`, last year's January sits in this year's
+January slot. `rows`, `values` and literal data keep their own values (first-seen order, numbers ascending).
 
 ### Live updates
 
