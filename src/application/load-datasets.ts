@@ -11,6 +11,7 @@
 //     sky:    {forecast: weather.home, type: hourly}                            # {t, temperature, condition, …}
 //     now:    {state: sensor.forecast_month}                                   # {t: now, v, state, attributes…}
 //     avg:    {from: temp, pipeline: [{rollingWindow: {size: 24h, outputs: {…}}}]}   # derived from `temp`
+//     both:   {from: [today, yesterday]}                                              # rows of both, with `dataset`
 //
 // Two steps, so the card can rebuild without querying: fetchRecorded asks the recorder (datasets with the same
 // `offset` share one history query; statistics per dataset; all in parallel), buildDatasets turns its answers and
@@ -21,14 +22,14 @@
 
 import {
   attributesOf, type DatasetConfig, datasetOrder, type EntitySource, entitiesOf, type ForecastType, forecastType,
-  historyAttribute, intervalStates, liveHistory, periodStep, resampleOptions, sourceOf, transformOf,
+  fromKeys, historyAttribute, intervalStates, liveHistory, periodStep, resampleOptions, sourceOf, transformOf,
 } from '../domain/config.ts';
 import { compileRowFilter, compileValueTransform, type TransformRow } from '../domain/expression.ts';
 import { intervalsOf } from '../domain/intervals.ts';
 import { attributeItems, compileFields, type FieldsConfig, type Item, itemRows } from '../domain/lists.ts';
 import { dictionary, hasOwn, isRecord, ownValue, setOwn } from '../domain/objects.ts';
 import { resample } from '../domain/resample.ts';
-import { type DateLabels, type Datasets, numberOrNull, type Row, sharedDates, valueRows, wideRows } from '../domain/rows.ts';
+import { combineRows, type DateLabels, type Datasets, numberOrNull, type Row, sharedDates, valueRows, wideRows } from '../domain/rows.ts';
 import { holdLastState, numericPoints, type Point, statesFrom, type TimedState } from '../domain/states.ts';
 import {
   addCalendar, type CalendarDuration, calendarDuration, calendarOffset, type ChartWindow, durationKey, NO_DURATION,
@@ -224,7 +225,7 @@ function sourceRows(
     case 'list': return listRows(p, deps, dateOf);
     case 'forecast': return forecastRows(p, deps, dateOf);
     case 'state': return stateRows(p, deps, dateOf, recorded.window.now);
-    case 'from': return built.get(String(d.from)) ?? [];
+    case 'from': return derivedRows(d, built);
     case null: return [];
   }
 }
@@ -425,6 +426,13 @@ function itemSourceRows(
     dateOf,
     labels: deps.labels,
   }));
+}
+
+// The rows a derived dataset starts from: those of the dataset `from:` names, or of several in order, each row with the
+// `dataset` it came from (combineRows).
+function derivedRows(dataset: DatasetConfig, built: ReadonlyMap<string, readonly Row[]>): readonly Row[] {
+  if (typeof dataset.from === 'string') return built.get(dataset.from) ?? [];
+  return combineRows(fromKeys(dataset).map((key) => ({ key, rows: built.get(key) ?? [] })));
 }
 
 // `filter`: an expression over the row (`d`, and `v` for rows with a value); false drops the row.

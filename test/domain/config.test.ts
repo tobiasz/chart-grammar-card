@@ -22,6 +22,7 @@ describe('dataset checks', () => {
       st: { state: ['sensor.a', 'sensor.b'], fields: { v: '= d.forecast' } },
       r: { rows: [{ y: 1 }] },
       hist: { from: 'h', filter: 'v > 0', pipeline: [{ binX: { value: 'v' } }], names: { count: 'hours' }, unit: 'h', units: {} },
+      both: { from: ['h', 'l', 'hist'], filter: "d.dataset !== 'l'" },
     }));
     assert.ok(config.data);
   });
@@ -33,7 +34,10 @@ describe('dataset checks', () => {
     }
     assert.throws(() => parseCardConfig(card({ a: { history: 'sensor.a' }, b: { from: 'a', resample: '1h', transform: 'v' } })),
       /dataset "b": resample:, transform: cannot be combined with from:/);
-    assert.throws(() => parseCardConfig(card({ a: { history: 'sensor.a' }, b: { from: ['a'] } })), /dataset "b": from: names a dataset/);
+    for (const from of [[], [1], 7, null]) {
+      assert.throws(() => parseCardConfig(card({ a: { history: 'sensor.a' }, b: { from } })), /dataset "b": from: names a dataset, or a list of datasets/);
+    }
+    assert.throws(() => parseCardConfig(card({ a: { history: 'sensor.a' }, b: { from: ['a', 'a'] } })), /dataset "b": from: names "a" twice/);
   });
 
   it('rejects from: naming no dataset, and datasets deriving from each other', () => {
@@ -42,6 +46,8 @@ describe('dataset checks', () => {
     assert.throws(() => parseCardConfig(card({ x: { history: 'sensor.x' }, a: { from: 'c' }, b: { from: 'a' }, c: { from: 'b' } })),
       /datasets derive from each other: a → c → b → a/);
     assert.throws(() => parseCardConfig(card({ a: { from: 'constructor' } })), /from: no dataset "constructor"/);
+    assert.throws(() => parseCardConfig(card({ a: { rows: [] }, b: { from: ['a', 'missing'] } })), /dataset "b": from: no dataset "missing" in data:/);
+    assert.throws(() => parseCardConfig(card({ a: { rows: [] }, b: { from: ['a', 'c'] }, c: { from: 'b' } })), /datasets derive from each other: b → c → b/);
   });
 
   it('keeps list and forecast alone, and checks their options', () => {
@@ -71,6 +77,7 @@ describe('dataset readers', () => {
   it('orders datasets after the ones they derive from, otherwise in config order', () => {
     assert.deepEqual(datasetOrder(data({ c: { from: 'b' }, a: { rows: [] }, b: { from: 'a' }, d: { rows: [] } })), ['a', 'b', 'c', 'd']);
     assert.deepEqual(datasetOrder(data({ x: { from: 'y' }, y: { history: 'sensor.y' } })), ['y', 'x']);
+    assert.deepEqual(datasetOrder(data({ both: { from: ['b', 'a'] }, a: { rows: [] }, b: { from: 'a' } })), ['a', 'b', 'both']);
     assert.deepEqual(datasetOrder(undefined), []);
   });
 
@@ -85,11 +92,17 @@ describe('dataset readers', () => {
       l: { list: 'sensor.p', attribute: 'x' },
       d1: { from: 'r' },
       d2: { from: 'd1' },
+      // Several: their shared step, else none.
+      same: { from: ['r', 'd2'] },
+      mixed: { from: ['r', 's'] },
+      partly: { from: ['r', 'raw'] },
     });
-    const steps = Object.fromEntries(['r', 'raw', 's', 's5', 'sh', 'm', 'l', 'd1', 'd2', 'missing'].map((k) => [k, rowStep(d, k)]));
+    const keys = ['r', 'raw', 's', 's5', 'sh', 'm', 'l', 'd1', 'd2', 'same', 'mixed', 'partly', 'missing'];
+    const steps = Object.fromEntries(keys.map((k) => [k, rowStep(d, k)]));
     const ms = (n: number): { months: number; ms: number } => ({ months: 0, ms: n });
     assert.deepEqual(steps, {
-      r: ms(H / 4), raw: null, s: ms(24 * H), s5: ms(H / 12), sh: ms(H), m: { months: 1, ms: 0 }, l: null, d1: ms(H / 4), d2: ms(H / 4), missing: null,
+      r: ms(H / 4), raw: null, s: ms(24 * H), s5: ms(H / 12), sh: ms(H), m: { months: 1, ms: 0 }, l: null, d1: ms(H / 4), d2: ms(H / 4),
+      same: ms(H / 4), mixed: null, partly: null, missing: null,
     });
     assert.deepEqual(rowStep(data({ q: { history: 'sensor.a', resample: '3mo' } }), 'q'), { months: 3, ms: 0 });
   });
@@ -114,9 +127,10 @@ describe('dataset readers', () => {
     const d = data({
       h: { history: 'sensor.a' }, l: { list: 'sensor.p', attribute: 'x' }, f: { forecast: 'weather.home' }, r: { rows: [] },
       s: { state: 'sensor.a' }, fromH: { from: 'h' }, fromR: { from: 'r' }, loop: { from: 'loop' },
+      both: { from: ['r', 'fromH'] }, literal: { from: ['r', 'fromR'] },
     });
     const fetched = Object.keys(d ?? {}).filter((k) => isFetchedDataset(d, k));
-    assert.deepEqual(fetched, ['h', 'l', 'f', 's', 'fromH']);
+    assert.deepEqual(fetched, ['h', 'l', 'f', 's', 'fromH', 'both']);
     assert.equal(isFetchedDataset(d, null), false);
   });
 });

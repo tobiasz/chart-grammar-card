@@ -1,0 +1,17 @@
+# Energy per hour today, yesterday's hour beside each: hourly long-term statistics (`change` of the energy meter)
+# of today and of yesterday (`offset: -1d`), combined into one dataset with `from: [today, yesterday]`, so
+# `layout: group` sets the two bars of an hour side by side. `z: dataset` tells them apart and names the legend.
+type: custom:chart-grammar-card
+name: Energy per hour
+icon: mdi:lightning-bolt
+span: {length: 24h, start: day}
+focus: group-x
+data:
+  today: {statistics: sensor.house_energy, period: hour, stat: change}
+  yesterday: {statistics: sensor.house_energy, period: hour, stat: change, offset: -1d}
+  hours: {from: [today, yesterday]}
+marks:
+  - barY: {data: hours, x: hour, y: v, z: dataset, layout: group, radius: 2, unit: kWh, precision: 2}
+color: {domain: [today, yesterday], range: ['#8b7cf6', '#94a3b8'], legend: true}
+scales:
+  y: {format: {unit: kWh, precision: 1}}

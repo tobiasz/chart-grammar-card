@@ -24,7 +24,7 @@ src/
   describe it, `parseTime` for times in data), `table.ts` (the grid of the table view: series merged into rows by
   key, pivot columns, step-wise fill, the row cap, each series' extent and value now),
   `zoom.ts` (zoom windows on a continuous x axis: zooming around an anchor, panning, brushing, following a window
-  that moved on), `rows.ts` (row shapes and derived fields), `states.ts`, `resample.ts` and `intervals.ts` turn recorded states
+  that moved on), `rows.ts` (row shapes, derived fields and the rows of several datasets as one, `from: [a, b]`), `states.ts`, `resample.ts` and `intervals.ts` turn recorded states
   into rows; `lists.ts` turns list items (attributes, forecasts) into rows; `pipeline.ts` resolves the card's
   additions in transform options (accessors, reducer names, durations as row counts, local calendar intervals)
   without TanStack. `expression.ts` is the one place that compiles dashboard JavaScript ("= …" expressions,

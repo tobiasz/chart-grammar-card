@@ -106,7 +106,7 @@ colors, units and header states. README.md describes the target format; read it 
 | `type: line` | `lineY` |
 | `type: area` | `areaY` with `fill` (and `gradient` or `fillOpacity`); with `stroke_width` > 0 also a `lineY` on top, and the area `decorative: true`. It fills to the bottom of the axis and leaves the axis to the data, as ApexCharts does |
 | a binary or text state drawn as a band (e.g. `transform: "return x === 'on' ? -10 : 0;"`) | an `as: intervals`, `when: 'on'` dataset and a `rect` with `x1: start`, `x2: end`, `y1`/`y2` (`"= -10"`, `"= 0"`, or `y: full`), `inset: 0` (so short intervals do not vanish) |
-| `type: column` | days, hours, months: `barY` with `x: day` / `x: hour` (category axis); several series side by side: `z: series`, `layout: group`; on a time axis: `rect` with `x1: t`, `x2: "= new Date(d.t.getTime() + <period ms>)"`, `y1: "= 0"`, `y2: v` |
+| `type: column` | days, hours, months: `barY` with `x: day` / `x: hour` (category axis); several series side by side: `z: series`, `layout: group` (series of different datasets, e.g. today and `offset: -1d`: one dataset `from: [today, yesterday]` and `z: dataset`); on a time axis: `rect` with `x1: t`, `x2: "= new Date(d.t.getTime() + <period ms>)"`, `y1: "= 0"`, `y2: v` |
 | `curve: smooth` / `straight` / `stepline` | `curve: smooth` / no `curve` / `curve: step` |
 | `color` | `stroke` (line), `fill` (area, bar, `rect`) |
 | `opacity` | `fillOpacity` |

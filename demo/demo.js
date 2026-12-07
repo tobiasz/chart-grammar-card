@@ -15,6 +15,7 @@ const EXAMPLES = [
   'solar-vs-house.yaml',
   'today-vs-yesterday.yaml',
   'grid-energy-bought-sold.yaml',
+  'energy-today-vs-yesterday-hourly.yaml',
   'room-temperatures.yaml',
   'rooms-zoom-sync.yaml',
   'house-power-sparkline.yaml',

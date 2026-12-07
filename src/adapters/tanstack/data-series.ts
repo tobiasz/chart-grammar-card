@@ -6,7 +6,7 @@
 // are keyed as the chart lays them out: by `x` (by `y` for X marks), bars on a time axis by their row's `t` (as their
 // tooltip heading), bins by their range (x1–x2), heatmap cells by `y` with a column per `x` (a pivot).
 
-import type { CardConfig, DatasetConfig } from '../../domain/config.ts';
+import { type CardConfig, type DatasetConfig, fromKeys } from '../../domain/config.ts';
 import { ownValue } from '../../domain/objects.ts';
 import type { SeriesEntry, TableKey } from '../../domain/table.ts';
 import { calendarOffset, isNoDuration } from '../../domain/time.ts';
@@ -57,17 +57,13 @@ const isDate = (v: unknown): v is Date => v instanceof Date;
 const keyOf = (v: unknown): TableKey => (isDate(v) ? v.getTime() : typeof v === 'number' ? v : String(v));
 const kindOf = (v: unknown): KeyKind => (isDate(v) ? 'time' : typeof v === 'number' ? 'number' : 'category');
 
-// True when the dataset `key` (or the one it derives from) has an offset.
-function shiftedDataset(config: CardConfig, key: string | null): boolean {
-  const seen = new Set<string>();
-  for (let k: string | null | undefined = key; k != null && !seen.has(k); ) {
-    seen.add(k);
-    const dataset: DatasetConfig | undefined = ownValue(config.data, k);
-    if (!dataset) return false;
-    if (!isNoDuration(calendarOffset(dataset.offset))) return true;
-    k = dataset.from;
-  }
-  return false;
+// True when the dataset `key` (or one it derives from) has an offset.
+function shiftedDataset(config: CardConfig, key: string | null, path: ReadonlySet<string> = new Set()): boolean {
+  if (key === null || path.has(key)) return false;
+  const dataset: DatasetConfig | undefined = ownValue(config.data, key);
+  if (!dataset) return false;
+  if (!isNoDuration(calendarOffset(dataset.offset))) return true;
+  return fromKeys(dataset).some((k) => shiftedDataset(config, k, new Set([...path, key])));
 }
 
 /** How a mark's rows become row keys, and what a series of it is. */

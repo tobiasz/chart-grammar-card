@@ -51,6 +51,7 @@ Every file in [`examples/`](examples) is a complete card (tested in CI against a
 | [solar-vs-house](examples/solar-vs-house.yaml) | `differenceY` between two entities (surplus and shortfall fills) |
 | [today-vs-yesterday](examples/today-vs-yesterday.yaml) | a dataset `offset: -1d` and a legend from labels |
 | [grid-energy-bought-sold](examples/grid-energy-bought-sold.yaml) | daily statistics as grouped bars |
+| [energy-today-vs-yesterday-hourly](examples/energy-today-vs-yesterday-hourly.yaml) | today's and yesterday's hours as grouped bars: two datasets combined with `from: [today, yesterday]` |
 | [energy-heatmap](examples/energy-heatmap.yaml) | hour × day `cell` heatmap with a continuous color legend |
 | [room-temperatures](examples/room-temperatures.yaml) | small multiples (`facet`) with shared axes |
 | [rooms-zoom-sync](examples/rooms-zoom-sync.yaml) | [interactions](#interactions): a legend that hides rooms, drag to zoom, a sync group with the humidity card |
@@ -358,6 +359,22 @@ data:
     unit: h
 marks:
   - rect: {data: histogram, x1: x1, x2: x2, y1: '= 0', y2: count, fill: '#a78bfa'}
+```
+
+`from: [a, b]` starts from the rows of several datasets, in that order, for marks that need them in one dataset: bars
+side by side (`layout: group`) from two sources, a stack, one `binX` over both. Every row gets a `dataset` field, the
+name of the dataset it came from; a `series` that two of them share (the same entity, once with `offset: -1d`) gets
+that name appended (`House energy · yesterday`), so `z: series` keeps them apart too. The datasets keep their own
+rows, and `filter` and `pipeline` run over the combined ones:
+
+```yaml
+data:
+  today: {statistics: sensor.house_energy, period: hour, stat: change}
+  yesterday: {statistics: sensor.house_energy, period: hour, stat: change, offset: -1d}
+  hours: {from: [today, yesterday]}
+marks:
+  - barY: {data: hours, x: hour, y: v, z: dataset, layout: group, unit: kWh}
+color: {domain: [today, yesterday], range: ['#8b7cf6', '#94a3b8'], legend: true}
 ```
 
 ## `marks`: layers

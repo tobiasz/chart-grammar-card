@@ -87,8 +87,11 @@ export interface DatasetConfig {
   state?: string | readonly string[];
   /** Forecast type (default hourly). */
   type?: ForecastType;
-  /** A derived dataset: the final rows of another dataset, with this one's `filter` and `pipeline`. */
-  from?: string;
+  /**
+   * A derived dataset: the final rows of another dataset, or of several in order (`from: [a, b]`, each row with the
+   * `dataset` it came from), with this one's `filter` and `pipeline`.
+   */
+  from?: string | readonly string[];
   /** `intervals`: one row {start, end, state} per stretch of matching states. */
   as?: 'intervals';
   when?: StateMatch | readonly StateMatch[];
@@ -522,6 +525,13 @@ export function sourceOf(dataset: DatasetConfig): SourceKind | null {
   return SOURCES.find((s) => Boolean(dataset[s])) ?? null;
 }
 
+/** The datasets a derived dataset reads, in order (`from: a`, `from: [a, b]`); none for any other dataset. */
+export function fromKeys(dataset: DatasetConfig | undefined): string[] {
+  const from = dataset?.from;
+  if (typeof from === 'string') return [from];
+  return Array.isArray(from) ? from.filter((k): k is string => typeof k === 'string') : [];
+}
+
 const quote = (v: unknown): string => JSON.stringify(v) ?? String(v);
 
 /** The problems setConfig reports for `data:`: conflicting sources, unknown or cyclic `from:`, missing options. */
@@ -533,13 +543,17 @@ export function checkDatasets(datasets: CardConfig['data']): void {
     const given = SOURCES.filter((s) => d[s] !== undefined);
     const exclusive = given.filter((s) => s === 'list' || s === 'forecast' || s === 'state');
     if (d.from !== undefined) {
-      if (typeof d.from !== 'string') throw new Error(`dataset "${key}": from: names a dataset`);
+      const keys: unknown[] = Array.isArray(d.from) ? [...d.from] : [d.from];
+      if (!keys.length || keys.some((k) => typeof k !== 'string')) throw new Error(`dataset "${key}": from: names a dataset, or a list of datasets`);
+      const twice = keys.find((k, i) => keys.indexOf(k) !== i);
+      if (twice !== undefined) throw new Error(`dataset "${key}": from: names ${quote(twice)} twice`);
       const other = Object.keys(d).filter((option) => !DERIVED_OPTIONS.includes(option));
       if (other.length) {
         throw new Error(`dataset "${key}": ${other.map((o) => `${o}:`).join(', ')} cannot be combined with from: `
           + `(a derived dataset takes ${DERIVED_OPTIONS.filter((o) => o !== 'from').join(', ')})`);
       }
-      if (!Object.hasOwn(datasets, d.from)) throw new Error(`dataset "${key}": from: no dataset "${d.from}" in data:`);
+      const missing = keys.find((k) => !Object.hasOwn(datasets, String(k)));
+      if (missing !== undefined) throw new Error(`dataset "${key}": from: no dataset ${quote(missing)} in data:`);
     } else if (exclusive.length && given.length > 1) {
       throw new Error(`dataset "${key}": one source per dataset, not ${given.map((s) => `${s}:`).join(' and ')}`);
     }
@@ -603,7 +617,7 @@ export function historyAttribute(dataset: DatasetConfig): string | undefined {
 }
 
 /**
- * Dataset keys in build order: every dataset after the one its `from:` names, otherwise in config order. A cycle
+ * Dataset keys in build order: every dataset after the ones its `from:` names, otherwise in config order. A cycle
  * (a → b → a) or a `from:` naming no dataset is an error.
  */
 export function datasetOrder(datasets: CardConfig['data']): string[] {
@@ -611,10 +625,9 @@ export function datasetOrder(datasets: CardConfig['data']): string[] {
   const visit = (key: string, path: readonly string[]): void => {
     if (order.includes(key)) return;
     if (path.includes(key)) throw new Error(`datasets derive from each other: ${[...path.slice(path.indexOf(key)), key].join(' → ')}`);
-    const from = ownValue(datasets, key)?.from;
-    if (from !== undefined) {
+    for (const from of fromKeys(ownValue(datasets, key))) {
       if (!hasDataset(datasets, from)) throw new Error(`dataset "${key}": from: no dataset ${quote(from)} in data:`);
-      visit(String(from), [...path, key]);
+      visit(from, [...path, key]);
     }
     order.push(key);
   };
@@ -637,20 +650,20 @@ export function periodStep(period: StatisticsPeriod | undefined): CalendarDurati
 
 /**
  * The time between a dataset's rows when it is fixed (on the calendar): its `resample` bucket, its statistics
- * period, or that of the dataset it derives from; null otherwise (raw history, lists).
+ * period, or that of the datasets it derives from when they share one; null otherwise (raw history, lists).
  */
-export function rowStep(datasets: CardConfig['data'], key: string): CalendarDuration | null {
-  const seen = new Set<string>();
-  for (let k: string | undefined = key; k !== undefined && !seen.has(k); ) {
-    seen.add(k);
-    const dataset: DatasetConfig | undefined = ownValue(datasets, k);
-    if (!dataset) return null;
-    const kind = sourceOf(dataset);
-    if (dataset.resample && kind !== 'from') return resampleOptions(dataset.resample).step;
-    if (kind === 'statistics') return periodStep(dataset.period);
-    k = kind === 'from' ? dataset.from : undefined;
+export function rowStep(datasets: CardConfig['data'], key: string, path: ReadonlySet<string> = new Set()): CalendarDuration | null {
+  const dataset: DatasetConfig | undefined = ownValue(datasets, key);
+  if (!dataset || path.has(key)) return null;
+  const kind = sourceOf(dataset);
+  if (kind !== 'from') {
+    if (dataset.resample) return resampleOptions(dataset.resample).step;
+    return kind === 'statistics' ? periodStep(dataset.period) : null;
   }
-  return null;
+  // Several datasets (`from: [a, b]`): their step when they share one.
+  const steps = fromKeys(dataset).map((k) => rowStep(datasets, k, new Set([...path, key])));
+  const [first] = steps;
+  return first && steps.every((s) => s !== null && s.months === first.months && s.ms === first.ms) ? first : null;
 }
 
 /** Entities whose attributes `list:` datasets read (the card redraws when one of them changes). */
@@ -815,14 +828,10 @@ export function headerItemProblem(item: HeaderItemConfig): string | null {
  * forecast, current states, or a dataset derived from one), so category axes over its derived fields cover the
  * whole window.
  */
-export function isFetchedDataset(datasets: CardConfig['data'], key: string | null): boolean {
-  const seen = new Set<string>();
-  for (let k: string | null | undefined = key; k != null && !seen.has(k); ) {
-    seen.add(k);
-    const dataset: DatasetConfig | undefined = ownValue(datasets, k);
-    const kind = dataset ? sourceOf(dataset) : null;
-    if (kind !== 'from') return kind !== null && kind !== 'rows';
-    k = dataset?.from;
-  }
-  return false;
+export function isFetchedDataset(datasets: CardConfig['data'], key: string | null, path: ReadonlySet<string> = new Set()): boolean {
+  if (key === null || path.has(key)) return false;
+  const dataset: DatasetConfig | undefined = ownValue(datasets, key);
+  const kind = dataset ? sourceOf(dataset) : null;
+  if (kind !== 'from') return kind !== null && kind !== 'rows';
+  return fromKeys(dataset).some((k) => isFetchedDataset(datasets, k, new Set([...path, key])));
 }

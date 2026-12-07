@@ -724,6 +724,27 @@ describe('pipeline and derived datasets', () => {
     assert.deepEqual([d.typical[0]?.['hour'], d.typical[0]?.['mean'], d.typical[0]?.['n']], [0, 23 / 3, 3]);
   });
 
+  it('combines several datasets in order, each row with its dataset, a series they share told apart', async () => {
+    const hass = hourlyHass();
+    const d = await fetchData(hass, {
+      today: { history: 'sensor.t', resample: '1h', span: '24h' },
+      yesterday: { history: 'sensor.t', resample: '1h', span: '24h', offset: '-1d' },
+      goal: { rows: [{ hour: 0, v: 5, series: 'Goal' }] },
+      both: { from: ['today', 'yesterday', 'goal'], filter: 'd.hour < 2' },
+      peaks: { from: ['yesterday', 'today'], pipeline: [{ select: { select: 'max', value: 'v', by: 'dataset' } }] },
+    }, range);
+    assert.equal(hass.calls.length, 2, 'one history query per offset, none for the combined datasets');
+    // Today's last row is the bucket at now (midnight, hour 0); yesterday's data ends a day before.
+    assert.deepEqual(d.both.map((r) => [r['dataset'], r.series, r.hour]), [
+      ['today', 'Bedroom · today', 0], ['today', 'Bedroom · today', 1], ['today', 'Bedroom · today', 0],
+      ['yesterday', 'Bedroom · yesterday', 0], ['yesterday', 'Bedroom · yesterday', 1], ['goal', 'Goal', 0],
+    ]);
+    // The datasets keep their own rows.
+    assert.ok(d.today.every((r) => r.series === 'Bedroom' && !('dataset' in r)));
+    // The pipeline runs over the combined rows: the peak of each.
+    assert.deepEqual(d.peaks.map((r) => [r['dataset'], r.v]), [['yesterday', 23], ['today', 23]]);
+  });
+
   it('a derived dataset takes the row step of its base for durations, and chains', async () => {
     const d = await fetchData(hourlyHass(), {
       a: { history: 'sensor.t', resample: '1h' },

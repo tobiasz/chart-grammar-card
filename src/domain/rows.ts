@@ -122,3 +122,33 @@ export function wideRows(
     return withTimeFields(row, labels);
   });
 }
+
+/** The `series` of a row as text, or null when it has none. */
+function seriesName(row: Row): string | null {
+  const s = row['series'];
+  return s != null && s !== '' ? String(s) : null;
+}
+
+/**
+ * The rows of several datasets as one (`from: [a, b]`), in order, each with the `dataset` it came from. A series
+ * that two of them share (the same entity, once with `offset: -1d`) gets the dataset appended ("Energy · yesterday"),
+ * so the two stay apart, as their lines do when each dataset has its own mark. The rows are copies: the datasets
+ * keep theirs.
+ */
+export function combineRows(parts: readonly { key: string; rows: readonly Row[] }[]): Row[] {
+  const owners = new Map<string, Set<string>>();
+  for (const { key, rows } of parts) {
+    for (const row of rows) {
+      const s = seriesName(row);
+      if (s === null) continue;
+      const set = owners.get(s) ?? new Set<string>();
+      set.add(key);
+      owners.set(s, set);
+    }
+  }
+  return parts.flatMap(({ key, rows }) => rows.map((row): Row => {
+    const s = seriesName(row);
+    const shared = s !== null && (owners.get(s)?.size ?? 0) > 1;
+    return { ...row, dataset: key, ...(shared ? { series: `${s} · ${key}` } : {}) };
+  }));
+}
