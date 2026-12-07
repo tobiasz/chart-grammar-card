@@ -1,7 +1,7 @@
 // One chart spec from the card config: its marks, scales, color scale and tooltip. A facet builds one per cell.
 
 import * as tc from '@tanstack/charts';
-import type { ChartColorOptions, ChartCursorBinding, ChartFocusMode, ChartGradient } from '@tanstack/charts';
+import type { ChartColorOptions, ChartCursorBinding, ChartFocusMode, ChartGradient, ChartKey } from '@tanstack/charts';
 import { type FocusPreset, interactionOptions, markEntry } from '../../domain/config.ts';
 import type { Datasets } from '../../domain/rows.ts';
 import { colorOptions, legendStrokes } from './color.ts';
@@ -37,6 +37,8 @@ export interface BuiltSpec {
   focus: FocusPreset | undefined;
   /** How its marks highlight their series on focus, or null. */
   highlight: HighlightPlan | null;
+  /** Every value of the color scale its marks give, hidden series too (a facet colors every cell with them). */
+  colorDomain: readonly ChartKey[];
 }
 
 /**
@@ -75,5 +77,5 @@ export function buildSpec(ctx: CardContext, data: Datasets, faceted: boolean, op
     if (focus === 'group-x') spec.maxFocusDistance = Number.POSITIVE_INFINITY;
     spec.tooltip = cardTooltip(ctx, marks, { fill: focus === 'group-x' });
   }
-  return { spec, marks, focus, highlight: layers.highlight };
+  return { spec, marks, focus, highlight: layers.highlight, colorDomain: layers.colorValues };
 }

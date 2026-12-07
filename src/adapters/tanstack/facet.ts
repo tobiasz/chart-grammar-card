@@ -1,8 +1,8 @@
 // `facet:` → small multiples: one cell per value of `by` (default: the series), every cell drawing the card's marks
-// over its rows, with shared scales and the card's tooltip around them.
+// over its rows, with shared scales, one color scale and the card's tooltip and legend around them.
 
 import * as tc from '@tanstack/charts';
-import type { ChartKey } from '@tanstack/charts';
+import type { ChartColorOptions, ChartKey } from '@tanstack/charts';
 import type { FacetConfig } from '../../domain/config.ts';
 import { compileChartExpression } from '../../domain/expression.ts';
 import { ownValue } from '../../domain/objects.ts';
@@ -21,6 +21,26 @@ function cellLabel(ctx: CardContext, label: FacetConfig['label']): boolean | ((k
   return (k) => String(f(k, ctx.num));
 }
 
+// The color options of the cells and of the chart around them. A cell's own domain would be its rows' series only
+// (every cell of a facet by series would get the first color), so every cell colors with the whole dataset's values;
+// the legend is drawn once around the cells (TanStack does not share outer axes between cells with a legend).
+function facetColors(ctx: CardContext, color: ChartColorOptions | undefined, values: readonly ChartKey[]): { cell?: ChartColorOptions; outer?: ChartColorOptions } {
+  if (!color) return {};
+  const k = ctx.config.color;
+  const categorical = k?.type !== 'continuous' && k?.type !== 'sequential';
+  const scale: ChartColorOptions = categorical && !color.domain && values.length ? { ...color, domain: values } : { ...color };
+  const { legend, ...cell } = scale;
+  return { cell, outer: legend ? scale : undefined };
+}
+
+// The chart around the cells has no margin, except on the legend's side: TanStack makes room for the legend there.
+function outerMargin(ctx: CardContext, legend: boolean): number | Partial<Record<'top' | 'right' | 'bottom' | 'left', number>> {
+  if (!legend) return 0;
+  const yaml = ctx.config.color?.legend;
+  const side = typeof yaml === 'object' && yaml['placement'] === 'bottom' ? 'bottom' : 'top';
+  return Object.fromEntries((['top', 'right', 'bottom', 'left'] as const).filter((s) => s !== side).map((s) => [s, 0]));
+}
+
 /** The facet chart, the marks its tooltip describes and how they highlight. */
 export function facetChart(ctx: CardContext, f: FacetConfig): { definition: CardDefinition; marks: TooltipMarks; highlight: HighlightPlan | null } {
   const key = String(f.data ?? defaultDataset(ctx.config));
@@ -31,6 +51,7 @@ export function facetChart(ctx: CardContext, f: FacetConfig): { definition: Card
   // Highlighting by default only where one cell draws two or more series: a facet by series has one per cell.
   const cellOf = rowAccessor(ctx, f.by ?? 'series') ?? (() => undefined);
   const shared = buildSpec(ctx, ctx.data, true, { plotSeries: (marks) => seriesPerCell(marks, key, cellOf) });
+  const colors = facetColors(ctx, shared.spec.color, shared.colorDomain);
   const mark = tc.facet(rows, {
     by,
     ...(f.columns ? { columns: f.columns } : {}),
@@ -44,6 +65,8 @@ export function facetChart(ctx: CardContext, f: FacetConfig): { definition: Card
       const { spec } = buildSpec(ctx, { ...ctx.data, [key]: group }, true, { highlight: shared.highlight });
       // The same scales (same domain) in every cell, or the shared outer axes do not match.
       spec.scales = shared.spec.scales;
+      if (colors.cell) spec.color = colors.cell;
+      else delete spec.color;
       delete spec.margin;
       return spec;
     },
@@ -51,9 +74,10 @@ export function facetChart(ctx: CardContext, f: FacetConfig): { definition: Card
   // Like facetChart, but with the theme (cell labels) and a nearest-point tooltip.
   const definition = tc.defineChart({
     marks: [mark],
-    margin: 0,
+    margin: outerMargin(ctx, colors.outer !== undefined),
     theme: ctx.theme,
     scales: { x: null, y: null },
+    ...(colors.outer ? { color: colors.outer } : {}),
     ...(ctx.config.tooltip !== false ? { tooltip: cardTooltip(ctx, shared.marks, { fill: false }) } : {}),
   });
   return { definition, marks: shared.marks, highlight: shared.highlight };

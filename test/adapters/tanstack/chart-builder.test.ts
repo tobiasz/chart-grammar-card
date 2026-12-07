@@ -1,4 +1,5 @@
 import * as tc from '@tanstack/charts';
+import { renderChartSvg } from '@tanstack/charts/svg';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { CustomMark } from '../../../src/adapters/tanstack/context.ts';
@@ -130,6 +131,29 @@ describe('marks and scales', () => {
     const data = { rooms: [...series([20, 21], { series: 'A' }), ...series([22, 23], { series: 'B' })] };
     const { scene } = build({ data: { rooms: { history: ['a', 'b'] } }, facet: { by: 'series', columns: 2 }, marks: [{ lineY: { x: 't', y: 'v', unit: '°C' } }] }, data);
     assert.equal(scene.points.length, 4);
+  });
+
+  it('colors every facet cell from the whole dataset, with one legend around the cells', () => {
+    const data = { rooms: [...series([20, 21], { series: 'A' }), ...series([22, 23], { series: 'B' })] };
+    const config: CardConfig = {
+      data: { rooms: { history: ['a', 'b'] } }, facet: { by: 'series', columns: 2 },
+      marks: [{ lineY: { x: 't', y: 'v' } }], color: { range: ['#ff0000', '#0000ff'], legend: true },
+    };
+    const strokes = (svg: string): string[] => [...svg.matchAll(/<path[^>]*stroke="([^"]+)"/g)].map((m) => m[1] ?? '');
+    // A cell's own domain would be its one series: both lines red. With a legend in the cells TanStack refuses to
+    // share their outer axes.
+    const { svg, scene: drawn } = build(config, data);
+    assert.deepEqual(strokes(svg), ['#ff0000', '#0000ff']);
+    assert.equal(svg.match(/class="ts-chart__legend"/g)?.length, 1);
+    // The cells start below the legend (or end above it), not under it.
+    assert.ok(drawn.margin.top > 0 && drawn.margin.bottom === 0);
+    const below = build({ ...config, color: { ...config.color, legend: { placement: 'bottom' } as never } }, data).scene;
+    assert.ok(below.margin.bottom > 0 && below.margin.top === 0);
+    // The legend toggles series in every cell; a hidden series keeps its color.
+    const hidden = builder(config, data, RANGE, { view: { hidden: new Set(['A']) } });
+    const scene = sceneOf(hidden);
+    assert.ok(scene.controls?.some((c) => (c as { kind?: string }).kind === 'card-legend'));
+    assert.deepEqual(strokes(renderChartSvg(scene, { ariaLabel: 'test' })), ['#0000ff']);
   });
 
   it('shares a linear x domain between facet cells (a facet by day with x: hour)', () => {

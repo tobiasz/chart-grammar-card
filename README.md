@@ -437,6 +437,9 @@ options of `x` and `y`: `domain` (with `null` ends and `"= min - 5"` over the ma
 `format`, `label`, `grid` (off unless set, so a second axis draws no second grid) and `side`. `x` and `y` are computed
 from their own marks only.
 
+Facet cells share one color scale: a series has the same color in every cell (in a facet by series too), and
+`color.legend` is drawn once, around the cells; with `legend.toggle` a button hides its series in every cell.
+
 An axis type is inferred from the first mark with a field on that axis (dates: `time`; text, or numbers on category
 marks such as `cell` and `barY`: `band`; else `linear`), else from the first `"= …"` channel on it (`x: "= new
 Date(…)"`), else from a rule's `values` (`ruleX` at now).
