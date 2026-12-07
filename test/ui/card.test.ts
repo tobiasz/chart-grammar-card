@@ -319,8 +319,15 @@ describe('card: chart host', () => {
   it('without a chart, shows websocket errors as text (not [object Object])', async () => {
     const cases: [unknown, string][] = [
       [{ code: 3, message: 'Connection lost' }, 'Connection lost'],
-      [3, '3'],
+      // home-assistant-js-websocket: the commands in flight when the connection drops, and the queued ones.
+      [{ type: 'result', success: false, error: { code: 3, message: 'Connection lost' } }, 'Connection lost'],
+      [3, 'Connection lost'],
+      [{ type: 'result', success: false, error: { code: 'not_found' } }, 'not_found'],
       [{ code: 'unknown_error' }, 'unknown_error'],
+      [{ reason: 'odd' }, '{"reason":"odd"}'],
+      [{}, 'Unknown error'],
+      [7, '7'],
+      ['plain text', 'plain text'],
       [new Error('boom'), 'boom'],
     ];
     for (const [rejection, text] of cases) {
