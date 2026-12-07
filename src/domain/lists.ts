@@ -8,7 +8,7 @@
 // kept when `t` lies in the window [start, end) (an item at the window end belongs to the next window), or, with
 // `start` and `end` mapped, when the interval [start, end) overlaps it.
 
-import { compileFieldExpression, isExpression } from './expression.ts';
+import { compileFieldExpression, type ExpressionScope, isExpression, NO_SCOPE } from './expression.ts';
 import { hasOwn, isRecord, ownValue, setOwn } from './objects.ts';
 import { type DateLabels, numberOrNull, type Row, timeFields } from './rows.ts';
 import { parseTime } from './time.ts';
@@ -23,14 +23,14 @@ export type FieldsConfig = Readonly<Record<string, string>>;
 export type CompiledFields = readonly (readonly [field: string, read: (item: Item) => unknown])[];
 
 /**
- * `fields` (after `defaults`, which it overrides) as readers: an item key, or an expression over the item `d`.
- * Anything else than text reads nothing.
+ * `fields` (after `defaults`, which it overrides) as readers: an item key, or an expression over the item `d` (with
+ * `hass` and `range` from `scope`). Anything else than text reads nothing.
  */
-export function compileFields(fields: FieldsConfig | undefined, defaults: FieldsConfig = {}): CompiledFields {
+export function compileFields(fields: FieldsConfig | undefined, defaults: FieldsConfig = {}, scope: ExpressionScope = NO_SCOPE): CompiledFields {
   const merged = new Map(Object.entries({ ...defaults, ...(isRecord(fields) ? fields : {}) }));
   return [...merged].map(([field, source]): readonly [string, (item: Item) => unknown] => {
     if (isExpression(source)) {
-      const f = compileFieldExpression(source);
+      const f = compileFieldExpression(source, scope);
       return [field, (item) => f(item)];
     }
     return [field, typeof source === 'string' ? (item) => ownValue(item, source) : () => undefined];

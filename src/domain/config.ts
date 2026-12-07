@@ -6,6 +6,7 @@
 // wrong type would otherwise throw. Options the card does not interpret (most mark options, margin, theme, focus)
 // go to TanStack Charts unchanged.
 
+import { statesRead } from './expression.ts';
 import { isRecord, ownValue } from './objects.ts';
 import {
   type CalendarDuration, calendarDuration, calendarOffset, DAY, HOUR, isNoDuration, MINUTE, type PeriodUnit, WEEK,
@@ -694,6 +695,27 @@ export function liveHistory(datasets: CardConfig['data']): Map<string, Set<strin
 export function stateEntities(datasets: CardConfig['data']): string[] {
   const all = Object.values(datasets || {}).flatMap((d) => (d?.state !== undefined ? entitiesOf(d.state).list : []));
   return [...new Set(all)];
+}
+
+/**
+ * Entities that the config's expressions read by name (`hass.states['input_number.limit']`): dataset `transform`,
+ * `filter` and `fields`, and every expression of a mark (`values`, channels). The card redraws when one of them
+ * changes; a name built at run time is not found (see statesRead).
+ */
+export function expressionEntities(config: Pick<CardConfig, 'data' | 'marks'>): string[] {
+  const texts: string[] = [];
+  for (const d of Object.values(config.data || {})) {
+    if (isRecord(d)) for (const option of ['transform', 'filter', 'fields'] as const) collectTexts(d[option], texts);
+  }
+  collectTexts(config.marks, texts);
+  return [...new Set(texts.flatMap(statesRead))];
+}
+
+// The texts in a config value (mappings and lists, a few levels deep).
+function collectTexts(value: unknown, out: string[], depth = 0): void {
+  if (typeof value === 'string') out.push(value);
+  else if (depth < 6 && Array.isArray(value)) for (const v of value) collectTexts(v, out, depth + 1);
+  else if (depth < 6 && isRecord(value)) for (const v of Object.values(value)) collectTexts(v, out, depth + 1);
 }
 
 /** One forecast subscription: an entity and a forecast type. */

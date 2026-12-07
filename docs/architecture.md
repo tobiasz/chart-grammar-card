@@ -33,7 +33,8 @@ src/
   `fetchRecorded` asks the recorder (one history query per offset, statistics per dataset, all in parallel) and
   `buildDatasets` turns its answers, the current list attributes and states and the latest forecasts into rows per
   dataset (dataset `span` and `offset`; long and wide rows; `filter`, then the pipeline; derived datasets in
-  dependency order); `advanceRecorded` moves the kept answers on to a later window with the new states of live
+  dependency order; dataset expressions get `hass`, which the application passes on without knowing it, and the window as
+`range`); `advanceRecorded` moves the kept answers on to a later window with the new states of live
   history entities (appended, deduplicated, trimmed to the window). `pipeline.ts` runs a dataset's steps; `forecasts.ts` (`ForecastFeed`) keeps one forecast subscription
   per entity and type and the latest forecast of each. They talk to the outside only through `ports.ts`:
   `HistorySource` (recorded states, statistics periods), `EntityInfo` (names, units, current attributes and states),
@@ -59,7 +60,7 @@ src/
   `context.ts` holds what every part reads and the two named loose boundaries (`AnyMark`, `asTanStackOptions`).
 - **ui**: `card.ts` is the element's lifecycle (config, hass updates, one fetch at a time, refresh timer, forecast
   subscriptions while attached and connected, rebuilds from the kept recorder answers when a forecast arrives or a
-  history, state or list entity changes, throttled, with live history states appended, chart host, its name and
+  history, state or list entity, or an entity an expression reads by name (`expressionEntities`), changes, throttled, with live history states appended, chart host, its name and
   description, the table button and view, the zoom window and hidden series that outlive refreshes);
   `interactions.ts` wires the chart area's browser events (capture phase, before TanStack's host) to `activation.ts`
   (what a click, a tap or Enter does: more-info, else TanStack's pin) and `gestures.ts` (zoom, pan, brush, pinch,

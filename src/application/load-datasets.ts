@@ -24,7 +24,7 @@ import {
   attributesOf, type DatasetConfig, datasetOrder, type EntitySource, entitiesOf, type ForecastType, forecastType,
   fromKeys, historyAttribute, intervalStates, liveHistory, periodStep, resampleOptions, sourceOf, transformOf,
 } from '../domain/config.ts';
-import { compileRowFilter, compileValueTransform, type TransformRow } from '../domain/expression.ts';
+import { compileRowFilter, compileValueTransform, type ExpressionScope, type TransformRow } from '../domain/expression.ts';
 import { intervalsOf } from '../domain/intervals.ts';
 import { attributeItems, compileFields, type FieldsConfig, type Item, itemRows } from '../domain/lists.ts';
 import { dictionary, hasOwn, isRecord, ownValue, setOwn } from '../domain/objects.ts';
@@ -49,7 +49,12 @@ export interface BuildDeps {
   labels: DateLabels;
   transforms: TransformRunner;
   forecasts?: ForecastLookup;
+  /** `hass` of dataset expressions (`transform`, `filter`, `fields`), as the card has it; opaque here. */
+  hass?: unknown;
 }
+
+// What the steps of one build read: the deps, and the scope of dataset expressions (`hass`, the window as `range`).
+type Deps = BuildDeps & { readonly scope: ExpressionScope };
 
 export interface LoadDatasetsDeps extends BuildDeps {
   source: HistorySource;
@@ -131,10 +136,11 @@ export function buildDatasets(datasets: DatasetsConfig, recorded: Recorded, deps
   const planned = new Map(plan(datasets, recorded.window).map((p) => [p.key, p]));
   const dateOf = sharedDates();
   const built = new Map<string, readonly Row[]>();
+  const scoped: Deps = { ...deps, scope: { hass: deps.hass, range: recorded.window } };
   for (const key of datasetOrder(datasets)) {
     const p = planned.get(key);
     if (!p) continue;
-    const rows = filtered(sourceRows(p, recorded, deps, dateOf, built), p.dataset);
+    const rows = filtered(sourceRows(p, recorded, scoped, dateOf, built), p.dataset, scoped.scope);
     built.set(key, runPipeline(rows, p.dataset.pipeline, { datasets, key, runner: deps.transforms, dateOf, labels: deps.labels }));
   }
   const out: Datasets = {};
@@ -213,7 +219,7 @@ export async function loadDatasets(datasets: DatasetsConfig, window: ChartWindow
 function sourceRows(
   p: Planned,
   recorded: Recorded,
-  deps: BuildDeps,
+  deps: Deps,
   dateOf: (t: number) => Date,
   built: ReadonlyMap<string, readonly Row[]>,
 ): readonly Row[] {
@@ -274,13 +280,13 @@ function seriesNamer(dataset: DatasetConfig, entities: EntityInfo): (entity: str
 type Transform = (v: number, row: TransformRow) => unknown;
 
 // The `transform` of a column (or of every value), compiled on first use.
-function transforms(dataset: DatasetConfig): (column?: string) => Transform | null {
+function transforms(dataset: DatasetConfig, scope: ExpressionScope): (column?: string) => Transform | null {
   const compiled = new Map<string | undefined, Transform | null>();
   return (column) => {
     let transform = compiled.get(column);
     if (transform === undefined) {
       const text = transformOf(dataset, column);
-      transform = text == null ? null : compileValueTransform(text);
+      transform = text == null ? null : compileValueTransform(text, scope);
       compiled.set(column, transform);
     }
     return transform;
@@ -291,7 +297,7 @@ function historyRows(
   { dataset, window: w }: Planned,
   source: EntitySource,
   history: HistoryAnswer,
-  deps: BuildDeps,
+  deps: Deps,
   dateOf: (t: number) => Date,
 ): readonly Row[] {
   const { list, columns } = entitiesOf(source);
@@ -310,7 +316,7 @@ function historyRows(
     return list.flatMap((entity) => intervalsOf(states(entity), matching, w.end).map((i) => ({ ...i, entity, series: series(entity) })));
   }
 
-  const transformFor = transforms(dataset);
+  const transformFor = transforms(dataset, deps.scope);
   const numeric = (entity: string, column?: string): Point[] => {
     const transform = transformFor(column);
     const points = numericPoints(states(entity), transform ? (v) => transform(v, { entity }) : undefined);
@@ -337,13 +343,13 @@ function statisticsRows(
   { dataset, window: w }: Planned,
   ids: EntitySource,
   answer: StatisticsAnswer | undefined,
-  deps: BuildDeps,
+  deps: Deps,
   dateOf: (t: number) => Date,
 ): readonly Row[] {
   const { list, columns } = entitiesOf(ids);
   if (!answer) return [];
   const series = seriesNamer(dataset, deps.entities);
-  const transformFor = transforms(dataset);
+  const transformFor = transforms(dataset, deps.scope);
   const step = periodStep(dataset.period);
   // Periods on the axis with a finite value; null from `transform` drops the period, and so does a period that
   // ended before the window (after a live update moved the window on).
@@ -366,14 +372,14 @@ function statisticsRows(
 }
 
 // The dataset `transform` of every value (a per-column map has none here), compiled.
-function valueTransform(dataset: DatasetConfig): Transform | null {
+function valueTransform(dataset: DatasetConfig, scope: ExpressionScope): Transform | null {
   const text = transformOf(dataset);
-  return text == null ? null : compileValueTransform(text);
+  return text == null ? null : compileValueTransform(text, scope);
 }
 
 // Rows of a list in the entities' attributes now (`attribute:` one or several, concatenated in order).
-function listRows({ dataset, window: w }: Planned, deps: BuildDeps, dateOf: (t: number) => Date): Row[] {
-  const fields = compileFields(dataset.fields);
+function listRows({ dataset, window: w }: Planned, deps: Deps, dateOf: (t: number) => Date): Row[] {
+  const fields = compileFields(dataset.fields, {}, deps.scope);
   const attributes = attributesOf(dataset);
   return itemSourceRows(dataset, w, deps, dateOf, fields, (entity) => attributes.flatMap((a) => attributeItems(deps.entities.attribute(entity, a))));
 }
@@ -382,17 +388,17 @@ function listRows({ dataset, window: w }: Planned, deps: BuildDeps, dateOf: (t: 
 const FORECAST_FIELDS: FieldsConfig = { t: 'datetime' };
 
 // Rows of the latest forecast of each entity (none until the first one arrives).
-function forecastRows({ dataset, window: w }: Planned, deps: BuildDeps, dateOf: (t: number) => Date): Row[] {
+function forecastRows({ dataset, window: w }: Planned, deps: Deps, dateOf: (t: number) => Date): Row[] {
   const type = forecastType(dataset);
-  const fields = compileFields(dataset.fields, FORECAST_FIELDS);
+  const fields = compileFields(dataset.fields, FORECAST_FIELDS, deps.scope);
   return itemSourceRows(dataset, w, deps, dateOf, fields, (entity) => (deps.forecasts?.(entity, type) ?? []).filter(isRecord));
 }
 
 // The rows of the entities' current states: one per entity, at now (when a current state holds; a state that last
 // changed days ago is still the state now), with the state as `v` (a number or a gap) and as `state` (as it is),
 // `last_changed` and `last_updated` (Dates) and every attribute.
-function stateRows({ dataset, window: w }: Planned, deps: BuildDeps, dateOf: (t: number) => Date, now: number): Row[] {
-  const fields = compileFields(dataset.fields);
+function stateRows({ dataset, window: w }: Planned, deps: Deps, dateOf: (t: number) => Date, now: number): Row[] {
+  const fields = compileFields(dataset.fields, {}, deps.scope);
   return itemSourceRows(dataset, w, deps, dateOf, fields, (entity) => {
     const st = deps.entities.state(entity);
     if (!st) return [];
@@ -407,7 +413,7 @@ function stateRows({ dataset, window: w }: Planned, deps: BuildDeps, dateOf: (t:
 function itemSourceRows(
   dataset: DatasetConfig,
   w: DatasetWindow,
-  deps: BuildDeps,
+  deps: Deps,
   dateOf: (t: number) => Date,
   fields: ReturnType<typeof compileFields>,
   itemsOf: (entity: string) => readonly Item[],
@@ -415,7 +421,7 @@ function itemSourceRows(
   const source = dataset.list ?? dataset.forecast ?? dataset.state;
   if (source === undefined) return [];
   const series = seriesNamer(dataset, deps.entities);
-  const transform = valueTransform(dataset);
+  const transform = valueTransform(dataset, deps.scope);
   return entitiesOf(source).list.flatMap((entity) => itemRows(itemsOf(entity), {
     fields,
     // Lists and forecasts end before the window end; a current state is at now, where its data ends.
@@ -436,8 +442,8 @@ function derivedRows(dataset: DatasetConfig, built: ReadonlyMap<string, readonly
 }
 
 // `filter`: an expression over the row (`d`, and `v` for rows with a value); false drops the row.
-function filtered(rows: readonly Row[], dataset: DatasetConfig): readonly Row[] {
+function filtered(rows: readonly Row[], dataset: DatasetConfig, scope: ExpressionScope): readonly Row[] {
   if (!dataset.filter) return rows;
-  const keep = compileRowFilter(dataset.filter);
+  const keep = compileRowFilter(dataset.filter, scope);
   return rows.filter((d) => keep(d, d['v']));
 }

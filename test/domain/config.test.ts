@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  type CardConfig, datasetOrder, descriptionOption, forecastKeys, highlightMode, interactionOptions, isFetchedDataset,
+  type CardConfig, datasetOrder, descriptionOption, expressionEntities, forecastKeys, highlightMode, interactionOptions, isFetchedDataset,
   legendToggle, listEntities, parseCardConfig, rowStep, sourceOf, stateEntities, tableOption,
 } from '../../src/domain/config.ts';
 
@@ -121,6 +121,25 @@ describe('dataset readers', () => {
     assert.deepEqual(forecastKeys(d), [
       { entity: 'weather.home', type: 'hourly' }, { entity: 'weather.cabin', type: 'hourly' }, { entity: 'weather.home', type: 'daily' },
     ]);
+  });
+
+  it('finds the entities that expressions read by name, for live redraws', () => {
+    const config = {
+      data: {
+        a: { history: 'sensor.a', transform: "v * Number(hass.states['input_number.factor'].state)", filter: 'd.v > 0' },
+        b: { list: 'sensor.p', attribute: 'x', fields: { v: '= d.value + Number(hass.states["input_number.fee"]?.state)' } },
+        c: { from: 'a', filter: "d.v < hass.states['input_number.limit'].state && hass.states?.['input_number.factor']" },
+        // `hass` in a pipeline accessor is not in scope: not read.
+        e: { from: 'a', pipeline: [{ map: { outputs: { x: "= hass.states['input_number.ignored']" } } }] },
+      },
+      marks: [
+        { ruleY: { values: "= [Number(hass.states['input_number.target'].state)]" } },
+        { lineY: { data: 'a', x: 't', y: 'v', stroke: "= hass.states[`sun.sun`].state === 'below_horizon' ? '#888' : '#fb3'" } },
+      ],
+    } as unknown as CardConfig;
+    assert.deepEqual(expressionEntities(config), ['input_number.factor', 'input_number.fee', 'input_number.limit', 'input_number.target', 'sun.sun']);
+    const built = { data: { a: { history: 'sensor.a', filter: "hass.states['sensor.' + room]" } }, marks: [] } as unknown as CardConfig;
+    assert.deepEqual(expressionEntities(built), [], 'a name built at run time');
   });
 
   it('treats lists, forecasts and datasets derived from fetched ones as fetched (window-wide categories)', () => {

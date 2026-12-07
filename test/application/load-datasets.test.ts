@@ -656,6 +656,26 @@ describe('state datasets', () => {
   });
 });
 
+describe('hass and range in dataset expressions', () => {
+  it('gives transform, fields and filter the current states and the window', () => {
+    const NOW = local(2026, 11, 6, 14, 30);
+    const range = chartWindow({ span: '24h' }, NOW);
+    const entities = homeAssistantEntities({ states: { 'sensor.forecast': { state: '41.25', attributes: {} } } as unknown as Hass['states'] });
+    const build = (data: Record<string, DatasetConfig>, hass?: unknown) => buildDatasets(data, { window: range, histories: new Map(), statistics: new Map() }, {
+      hass, entities, labels: PL, transforms: tanstackTransforms,
+    }) as Record<string, TestRow[]>;
+    const hass = { states: { 'input_number.factor': { state: '10' }, 'input_number.limit': { state: '400' } } };
+    const d = build({
+      s: { state: 'sensor.forecast', transform: "v * Number(hass.states['input_number.factor'].state)", fields: { span: '= range.end - range.start' } },
+      over: { from: 's', filter: "d.v > Number(hass.states['input_number.limit'].state) && +d.t === range.now" },
+    }, hass);
+    assert.deepEqual([d.s?.[0]?.v, d.s?.[0]?.['span']], [412.5, 24 * H]);
+    assert.equal(d.over?.length, 1);
+    // Without a card there is no hass: an expression reading it fails with its snippet.
+    assert.throws(() => build({ s: { state: 'sensor.forecast', filter: "hass.states['input_number.limit']" } }), TypeError);
+  });
+});
+
 describe('forecast datasets', () => {
   const NOW = local(2026, 11, 6, 14, 30);
   const hourly = [0, 1, 2].map((h) => ({ datetime: new Date(local(2026, 11, 6, 15 + h)).toISOString(), temperature: 3 - h, condition: 'cloudy', precipitation: 0 }));

@@ -145,7 +145,7 @@ Every key is a dataset name; a mark picks one with `data: name` (without `data` 
 | `list: sensor.x` + `attribute: raw_today`, `fields: {t: start, v: value}` | a list kept in the entity's attributes now (prices, PV forecasts), into the future; see [Lists](#lists-in-attributes-list) |
 | `forecast: weather.home` + `type: hourly` | the weather entity's forecast (`hourly`, `daily`, `twice_daily`): `{t, temperature, condition, …}`; see [Forecasts](#weather-forecasts-forecast) |
 | `state: sensor.x` (or a list) | one row per entity from its current state: `{t: now, v, state, last_changed, last_updated, attributes…}`; see [Current states](#current-states-state) |
-| `from: other` | the final rows of the dataset `other`, with this dataset's `filter` and `pipeline`; see [Derived datasets](#derived-datasets-from) |
+| `from: other` (or `from: [a, b]`) | the final rows of the dataset `other` (of several, in order), with this dataset's `filter` and `pipeline`; see [Derived datasets](#derived-datasets-from) |
 
 Options for every dataset:
 
@@ -159,6 +159,10 @@ Options for every dataset:
 - `transform: v / 1000` or `{house: v / 1000}` (per column): a JS expression over the value `v`; `null` drops the
   point.
 - `filter: v < 20`: an expression over the row (`d`) and value (`v`); false drops the row.
+- `transform`, `filter` and the expressions of `fields` also have `hass` (current states, as in mark `values`) and
+  `range` (the chart window, `{start, end, now}` in ms): `filter: "v > Number(hass.states['input_number.limit'].state)"`
+  draws what is above a limit you set on the dashboard. The chart redraws when such an entity changes (see
+  [Live updates](#live-updates)).
 - `pipeline: [{rollingWindow: {…}}]`: TanStack transforms over the rows; see [Pipelines](#pipelines-pipeline).
 - Order: `transform`, then `resample`, then `filter`, then `pipeline`.
 - `names: {sensor.x: Living room}` (or `{column: label}`), `unit`, `units: {column: kW}`: labels and units for the
@@ -194,6 +198,10 @@ back. In between it follows Home Assistant, as apexcharts-card does, without a q
   adds no point.
 - A `state:` dataset is redrawn from the new state at most once per 10 s, a `list:` dataset from the new list at
   most once per 30 s.
+- An entity an expression reads by name, `hass.states['input_number.limit']` in a dataset's `transform`, `filter` or
+  `fields`, or in any expression of a mark (`values`, a channel): the chart is redrawn at most once per 10 s after it
+  changes, without a query. A name built at run time (`hass.states['sensor.' + room]`) is not followed; such a chart
+  changes on the next `refresh`.
 - Not live: `statistics` (the recorder compiles them every 5 minutes; periods that ended before the moving window
   are dropped), datasets with an `offset` (their data ends before now), until the next `refresh`. Forecasts arrive
   by subscription anyway.
@@ -394,7 +402,7 @@ Card additions (removed before the mark is handed to TanStack):
 | Option | Meaning |
 | --- | --- |
 | `data: name` / `values: [24]` | a dataset, or literal rows (e.g. thresholds for `ruleY`) |
-| `values: "= [Number(hass.states['input_number.x'].state)]"` | rows computed on every refresh (`hass`, `range`) |
+| `values: "= [Number(hass.states['input_number.x'].state)]"` | rows computed on every refresh and when an entity they read changes (`hass`, `range`) |
 | `layout: group` / `{group: {padding: 0.2}}` / `{stack: {…}}` | TanStack `group()` / `stack()`: bars side by side or a configured stack |
 | `curve: smooth` | `linear`, `smooth` (monotone), `step`, `step-before`, `step-middle`, `basis`, `natural`, `catmull-rom`, `monotone-y`; on `lineY`, `lineX`, `areaY`, `areaX`, `link`, `ridgelineY/X`, `violinY/X` (other marks, e.g. `differenceY`, have no curve: an error) |
 | `gradient: true` / `[0.45, 0.02]` | fills `areaY`/`areaX` with a gradient in the `fill`/`stroke` color, from the bottom of the area to its top |

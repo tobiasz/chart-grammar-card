@@ -50,24 +50,52 @@ export function compileExpression<Args extends unknown[]>(
   return compile<Args>(params, `return (${code});`, `${label} "${code}"`);
 }
 
+/**
+ * What dataset expressions (`transform`, `filter`, `fields`) see besides their row: `hass`, Home Assistant's current
+ * states (`hass.states['input_number.limit'].state`), and `range`, the chart window ({start, end, now} in ms), as
+ * mark `values` do. Opaque here: the card hands them over.
+ */
+export interface ExpressionScope {
+  readonly hass: unknown;
+  readonly range: unknown;
+}
+
+/** No `hass` and no `range` (tests, and code that builds rows without a card). */
+export const NO_SCOPE: ExpressionScope = { hass: undefined, range: undefined };
+
 /** Context of a data `transform`: the entity the value belongs to. */
 export interface TransformRow {
   entity: string;
 }
 
-/** Data `transform`: a value `v` → the value drawn (null: a gap). */
-export function compileValueTransform(text: unknown): (v: number, row: TransformRow) => unknown {
-  return compileExpression<[v: number, row: TransformRow]>(text, ['v', 'row'], 'transform');
+/** Data `transform`: a value `v` → the value drawn (null: a gap); `row`, `hass` and `range` in scope. */
+export function compileValueTransform(text: unknown, scope: ExpressionScope = NO_SCOPE): (v: number, row: TransformRow) => unknown {
+  const f = compileExpression<[v: number, row: TransformRow, hass: unknown, range: unknown]>(text, ['v', 'row', 'hass', 'range'], 'transform');
+  return (v, row) => f(v, row, scope.hass, scope.range);
 }
 
-/** Data `filter`: false for rows to drop; `d` is the row, `v` its value. */
-export function compileRowFilter(text: unknown): (d: unknown, v: unknown) => unknown {
-  return compileExpression<[d: unknown, v: unknown]>(text, ['d', 'v'], 'filter');
+/** Data `filter`: false for rows to drop; `d` is the row, `v` its value; `hass` and `range` in scope. */
+export function compileRowFilter(text: unknown, scope: ExpressionScope = NO_SCOPE): (d: unknown, v: unknown) => unknown {
+  const f = compileExpression<[d: unknown, v: unknown, hass: unknown, range: unknown]>(text, ['d', 'v', 'hass', 'range'], 'filter');
+  return (d, v) => f(d, v, scope.hass, scope.range);
 }
 
-/** A `fields:` expression of a list or forecast dataset: the item `d` → the field's value. */
-export function compileFieldExpression(text: unknown): (d: unknown) => unknown {
-  return compileExpression<[d: unknown]>(text, ['d'], 'fields');
+/** A `fields:` expression of a list, forecast or state dataset: the item `d` → the field's value; `hass`, `range`. */
+export function compileFieldExpression(text: unknown, scope: ExpressionScope = NO_SCOPE): (d: unknown) => unknown {
+  const f = compileExpression<[d: unknown, hass: unknown, range: unknown]>(text, ['d', 'hass', 'range'], 'fields');
+  return (d) => f(d, scope.hass, scope.range);
+}
+
+// `hass.states['domain.object_id']` (or "…", `…`, `?.[…]`) as written in an expression.
+const STATE_READ = /\bhass\s*\.\s*states\s*(?:\?\.\s*)?\[\s*(['"`])([a-z0-9_]+\.[a-z0-9_]+)\1\s*\]/gi;
+
+/**
+ * The entities `text` reads by name through `hass.states[…]`, in order, each once. A name built at run time
+ * (`hass.states['sensor.' + room]`) is not found.
+ */
+export function statesRead(text: unknown): string[] {
+  if (typeof text !== 'string') return [];
+  return [...new Set([...text.matchAll(STATE_READ)].map((m) => String(m[2])))];
 }
 
 /** An accessor in `pipeline:` options: the row `d` (and TanStack's `ctx`: index, data) → a value. */

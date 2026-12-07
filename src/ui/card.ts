@@ -39,8 +39,8 @@ import { stepCursorHost, syncBinding } from '../adapters/tanstack/cursor.ts';
 import { tanstackTransforms } from '../adapters/tanstack/transforms.ts';
 import { textsFor } from '../adapters/texts.ts';
 import {
-  type CardConfig, descriptionOption, type ForecastKey, forecastKeys, type Interactions, interactionOptions,
-  listEntities, liveHistory, parseCardConfig, stateEntities, tableOption,
+  type CardConfig, descriptionOption, expressionEntities, type ForecastKey, forecastKeys, type Interactions,
+  interactionOptions, listEntities, liveHistory, parseCardConfig, stateEntities, tableOption,
 } from '../domain/config.ts';
 import { ownValue } from '../domain/objects.ts';
 import type { Datasets } from '../domain/rows.ts';
@@ -88,6 +88,8 @@ export class ChartGrammarCard extends HTMLElement {
   _listEntities: readonly string[] = [];
   /** Entities of `state:` datasets and of history datasets without an offset (LIVE_REBUILD_INTERVAL). */
   _stateEntities: readonly string[] = [];
+  /** Entities that expressions read by name, `hass.states['…']` (LIVE_REBUILD_INTERVAL). */
+  _expressionEntities: readonly string[] = [];
   _historyEntities: readonly string[] = [];
   /** New states of history entities since the last rebuild, oldest first. */
   _liveStates: LiveState[] = [];
@@ -147,6 +149,7 @@ export class ChartGrammarCard extends HTMLElement {
     const live = config.live !== false;
     this._listEntities = live ? listEntities(config.data) : [];
     this._stateEntities = live ? stateEntities(config.data) : [];
+    this._expressionEntities = live ? expressionEntities(config) : [];
     this._historyEntities = live ? [...liveHistory(config.data).keys()] : [];
     this._liveStates = [];
     this._zoom = null;
@@ -260,7 +263,7 @@ export class ChartGrammarCard extends HTMLElement {
   }
 
   // Home Assistant replaces the state object of an entity that changed: keep the new states of history entities and
-  // schedule a rebuild for them, for state entities and for list entities.
+  // schedule a rebuild for them, for state entities, for entities that expressions read and for list entities.
   _entitiesChanged(previous: Hass, hass: Hass): void {
     const changed = (e: string): boolean => ownValue(previous.states, e) !== ownValue(hass.states, e);
     const history = this._historyEntities.filter(changed);
@@ -272,7 +275,7 @@ export class ChartGrammarCard extends HTMLElement {
         if (st) this._liveStates.push({ entity, state: { time: Number.isFinite(st.lastUpdated) ? st.lastUpdated : Date.now(), state: st.state, attributes: st.attributes } });
       }
     }
-    if (history.length || this._stateEntities.some(changed)) this._scheduleRebuild(LIVE_REBUILD_INTERVAL);
+    if (history.length || this._stateEntities.some(changed) || this._expressionEntities.some(changed)) this._scheduleRebuild(LIVE_REBUILD_INTERVAL);
     else if (this._listEntities.some(changed)) this._scheduleRebuild(LIST_REBUILD_INTERVAL);
   }
 
@@ -325,6 +328,7 @@ export class ChartGrammarCard extends HTMLElement {
   _buildData(config: CardConfig, recorded: Recorded): Datasets {
     this._builtAt = Date.now();
     return buildDatasets(config.data, recorded, {
+      hass: this._hass,
       entities: homeAssistantEntities(this._hass),
       labels: createFormatter(this._hass?.locale),
       transforms: tanstackTransforms,

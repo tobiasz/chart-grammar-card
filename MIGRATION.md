@@ -119,7 +119,7 @@ colors, units and header states. README.md describes the target format; read it 
 | a running total (`data_generator` summing up) | `pipeline: [{cumulative: {outputs: {total: {value: v, reduce: sum}}}}]`, `y: total` |
 | `group_by.fill: last` / `null` / `zero` | `resample.fill: last` (default) / `'null'` / `zero` |
 | `start_with_last`, `extend_to` | drop: history starts from the state at the window start and extends to now (or the window end), with or without `resample` |
-| `transform` | `transform` (an expression in `v`, see rule 4); `null` is a gap, as in ApexCharts |
+| `transform` | `transform` (an expression in `v`, see rule 4); `null` is a gap, as in ApexCharts; a `transform` (or `filter`, `fields`) reading another entity (`hass.states['input_number.x'].state`) stays one, and the chart redraws when that entity changes |
 | `invert: true` | `transform: -v` |
 | `statistics: {type, period}` | `statistics: entity` (or a list / map, as in `history`; `names` sets `series`), `stat: type`, `period: period` |
 | `statistics.align` | drop (time = period start); irrelevant for `barY` with `x: day` |

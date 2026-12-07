@@ -575,6 +575,21 @@ describe('card: list datasets', () => {
     assert.equal(hass.requests.length, 0, 'current states need no query');
   });
 
+  it('rebuilds when an entity an expression reads changes, without a query', async () => {
+    const hass = makeHass();
+    const limit = (state: string): HassEntity => ({ state, attributes: {} });
+    const states = { ...hass.states, 'sensor.price': priceEntity([1, 2, 3]), 'input_number.limit': limit('2') };
+    const p = { list: 'sensor.price', attribute: 'raw_today', fields: { t: 'start', v: 'value' }, filter: "d.v <= Number(hass.states['input_number.limit'].state)" };
+    const c = card({ ...L, data: { p } }, { hass: { ...hass, states } });
+    await settled(c);
+    assert.deepEqual(values(c), [1, 2]);
+    c.hass = { ...hass, states: { ...states, 'input_number.limit': limit('3') } };
+    await flush();
+    fireTimeouts();
+    assert.deepEqual(values(c), [1, 2, 3]);
+    assert.equal(hass.requests.length, 0, 'no history query');
+  });
+
   it('a list change during a fetch is built by that fetch', async () => {
     const hass = makeHass({ gated: true });
     const states = { ...hass.states, 'sensor.price': priceEntity([1]) };
