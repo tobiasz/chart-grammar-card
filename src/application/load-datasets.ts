@@ -417,7 +417,8 @@ function itemSourceRows(
   const transform = valueTransform(dataset);
   return entitiesOf(source).list.flatMap((entity) => itemRows(itemsOf(entity), {
     fields,
-    bounds: { start: w.start, end: w.end, toAxis: w.toAxis },
+    // Lists and forecasts end before the window end; a current state is at now, where its data ends.
+    bounds: { start: w.start, end: w.end, includeEnd: sourceOf(dataset) === 'state', toAxis: w.toAxis },
     entity,
     series: series(entity),
     transform: transform && ((v) => transform(v, { entity })),

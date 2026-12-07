@@ -227,8 +227,9 @@ marks:
   the clock skips moves forward (02:30 → 03:30); a time that happens twice is its first occurrence, unless the item
   before it is already later, so the 100 quarter hours of the day DST ends stay in order.
 - `v` is a number (or a gap); `transform` applies to it, then `filter` and `pipeline` as for other datasets.
-- Rows outside the window are dropped by `t`; with `start` and `end` mapped, by whether `[start, end)` overlaps the
-  window. Lists are not cut at now: the window may reach into the future, e.g. `span: {length: 48h, start: day}`
+- Rows outside the window are dropped by `t`, which lies in `[start, end)`: an item at the window end (midnight after
+  `span: {length: 48h, start: day}`) belongs to the next window; with `start` and `end` mapped, by whether
+  `[start, end)` overlaps the window. Forecasts follow the same rule. Lists are not cut at now: the window may reach into the future, e.g. `span: {length: 48h, start: day}`
   (today and tomorrow) or `span: {length: 48h, offset: +24h}` (24 h back and 24 h ahead). The "now" line is a rule
   over `range.now`: `ruleX: {values: "= [new Date(range.now)]"}`.
 - When the entity changes in Home Assistant, the card redraws from the new list within 30 s, without a history query

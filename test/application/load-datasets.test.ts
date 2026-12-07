@@ -675,6 +675,12 @@ describe('forecast datasets', () => {
     assert.deepEqual(d.d.map((r) => [r.day, r['temperature'], r['templow']]), [['6.12', 5, -1], ['7.12', 6, -2]]);
   });
 
+  it('ends before the window end: a forecast at midnight after the window belongs to the next one', () => {
+    const three = [0, 1, 2].map((k) => ({ datetime: new Date(local(2026, 11, 6 + k)).toISOString(), temperature: 5 + k }));
+    const d = build({ d: { forecast: 'weather.home', type: 'daily' } }, (entity, type) => (entity === 'weather.home' && type === 'daily' ? three : undefined));
+    assert.deepEqual(d.d.map((r) => r.day), ['6.12', '7.12']);
+  });
+
   it('has no rows before the first forecast arrives', () => {
     assert.deepEqual(build({ h: { forecast: 'weather.home' } }), { h: [] });
     assert.deepEqual(build({ h: { forecast: 'weather.cabin' } }, forecasts), { h: [] });

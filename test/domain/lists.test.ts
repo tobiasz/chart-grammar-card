@@ -93,7 +93,8 @@ describe('itemRows', () => {
 
   it('keeps rows in the window, future ones too, and intervals that overlap it', () => {
     const items = [-2, -1, 0, 10, 47, 48, 49].map((h) => ({ start: iso(START + h * H), end: iso(START + (h + 1) * H), value: h }));
-    assert.deepEqual(rows(items).map((r) => r['v']), [0, 10, 47, 48], 'by t, both ends included');
+    assert.deepEqual(rows(items).map((r) => r['v']), [0, 10, 47], 'by t in [start, end): an item at the end is the next window');
+    assert.deepEqual(rows(items, { bounds: { ...WINDOW, includeEnd: true } }).map((r) => r['v']), [0, 10, 47, 48], 'end included');
     const intervals = compileFields({ t: 'start', start: 'start', end: 'end', v: 'value' });
     assert.deepEqual(rows(items, { fields: intervals }).map((r) => r['v']), [0, 10, 47], '[start, end) overlaps the window');
     const halfHour = { start: START - H / 2, end: START + 47.5 * H, toAxis: same };
@@ -141,7 +142,7 @@ describe('itemRows', () => {
         return { dtime: `${y}-${pad(m + 1)}-${pad(d)} ${pad(x.getHours())}:${pad(x.getMinutes())}:00`, price: i };
       });
       const out = rows(items, { fields: compileFields({ t: 'dtime', v: 'price' }), bounds: { start: local(y, m, d), end: local(y, m, d + 1), toAxis: same } });
-      assert.deepEqual(out.map((r) => (r['t'] as Date).getTime()), instants.filter((t) => t <= local(y, m, d + 1)));
+      assert.deepEqual(out.map((r) => (r['t'] as Date).getTime()), instants);
       assert.deepEqual(out.map((r) => r['v']), instants.map((_, i) => i));
     }
   });

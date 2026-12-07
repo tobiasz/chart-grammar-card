@@ -5,7 +5,8 @@
 // A row holds the mapped fields first, then the fields derived from `t` (hour, day, weekday, month, year, date),
 // `entity` and `series`, then every other key of the item unchanged; none of them overwrites an earlier one. `t`,
 // and `start` / `end` when they are mapped, are times (parseTime); a row without a valid time is dropped. Rows are
-// kept when `t` lies in the window, or, with `start` and `end` mapped, when the interval [start, end) overlaps it.
+// kept when `t` lies in the window [start, end) (an item at the window end belongs to the next window), or, with
+// `start` and `end` mapped, when the interval [start, end) overlaps it.
 
 import { compileFieldExpression, isExpression } from './expression.ts';
 import { hasOwn, isRecord, ownValue, setOwn } from './objects.ts';
@@ -48,8 +49,11 @@ export function attributeItems(value: unknown): Item[] {
 
 export interface ItemRowsOptions {
   fields: CompiledFields;
-  /** The dataset's window on the axis, and the axis time of a recorded time (a dataset `offset`). */
-  bounds: { start: number; end: number; toAxis: (t: number) => number };
+  /**
+   * The dataset's window on the axis, and the axis time of a recorded time (a dataset `offset`). The end is
+   * exclusive, unless `includeEnd` (current states: their row is at now, where their data ends).
+   */
+  bounds: { start: number; end: number; includeEnd?: boolean; toAxis: (t: number) => number };
   entity: string;
   series: string;
   /** The dataset `transform` of `v` (null: a gap). */
@@ -101,10 +105,10 @@ export function itemRows(items: readonly Item[], o: ItemRowsOptions): Row[] {
   return out.sort((a, b) => a[0] - b[0]).map(([, row]) => row);
 }
 
-// In the window: the interval [start, end) overlaps it, or (without both ends mapped) `t` lies in it.
+// In the window: the interval [start, end) overlaps it, or (without both ends mapped) `t` lies in [start, end).
 function inWindow(row: Readonly<Record<string, unknown>>, t: number, interval: boolean, w: ItemRowsOptions['bounds']): boolean {
   const start = row['start'];
   const end = row['end'];
   if (interval && start instanceof Date && end instanceof Date) return start.getTime() < w.end && end.getTime() > w.start;
-  return t >= w.start && t <= w.end;
+  return t >= w.start && (t < w.end || (w.includeEnd === true && t === w.end));
 }
