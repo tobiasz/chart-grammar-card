@@ -1,7 +1,7 @@
-// @tanstack/charts for the card tests: the real package except mountChart, which records hosts instead of mounting
-// into a browser (test/ui/card.test.ts routes the import of @tanstack/charts in src/ui/card.ts here). A recorded host
-// puts an <svg> in its container (the chart the card's interactions listen on) and records the controlled focus the
-// card sets; with `recorder.scenes` it also lays its definition out as a scene (getScene), as the real host does,
+// @tanstack/charts for the card tests: the real package except mountChart, which records hosts instead of mounting into
+// a browser (test/chart/ui/card.test.ts routes the import of @tanstack/charts in src/chart/ui/card.ts here). A recorded
+// host puts an <svg> in its container (the chart the card's interactions listen on) and records the controlled focus
+// the card sets; with `recorder.scenes` it also lays its definition out as a scene (getScene), as the real host does,
 // and resolves a pointer to the point nearest in x (client coordinates are the scene's).
 
 import * as tc from '@tanstack/charts';

@@ -697,8 +697,9 @@ dashboard administrators can change that configuration; do not paste expressions
 
 ## Development
 
-The card is strict TypeScript in layers (domain, application, adapters, UI; see
-[docs/architecture.md](docs/architecture.md)). Node 24 runs the sources and tests directly, without a build step.
+The card is strict TypeScript in layers (domain, application, adapters, UI), with what is not specific to charts
+(datasets, Home Assistant, the pipeline, formatting, the header) in `src/core/`; see
+[docs/architecture.md](docs/architecture.md). Node 24 runs the sources and tests directly, without a build step.
 
 ```sh
 npm install

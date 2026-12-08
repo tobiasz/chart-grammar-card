@@ -9,10 +9,10 @@ import { EVENT_SCALAR, load, parseEvents, SCALAR_STYLE_PLAIN } from 'js-yaml';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { createFormatter } from '../src/adapters/format.ts';
-import type { ChartBuilder } from '../src/adapters/tanstack/chart-builder.ts';
-import type { CardConfig } from '../src/domain/config.ts';
-import { chartWindow } from '../src/domain/time.ts';
+import { createFormatter } from '../src/core/adapters/format.ts';
+import type { ChartBuilder } from '../src/chart/adapters/tanstack/chart-builder.ts';
+import type { CardConfig } from '../src/chart/domain/config.ts';
+import { chartWindow } from '../src/core/domain/time.ts';
 import { createFakeHass, type FakeHistory, type FakeStatistics } from './fixtures/fake-hass.js';
 import { builderFor, fetchData } from './fixtures/pipeline.ts';
 

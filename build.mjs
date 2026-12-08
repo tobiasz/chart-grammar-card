@@ -4,14 +4,14 @@
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as esbuild from 'esbuild';
-import { CARD_TAG, VERSION } from './src/names.ts';
+import { CARD_TAG, VERSION } from './src/chart/names.ts';
 
 const dev = process.argv.includes('--dev');
 const tag = dev ? process.env.CARD_TAG || `${CARD_TAG}-dev` : null;
 const outfile = dev ? `dist/${CARD_TAG}-dev.js` : `dist/${CARD_TAG}.js`;
 
 const result = await esbuild.build({
-  entryPoints: ['src/index.ts'],
+  entryPoints: ['src/chart/index.ts'],
   bundle: true,
   format: 'esm',
   target: 'es2022',

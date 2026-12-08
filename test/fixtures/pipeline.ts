@@ -1,15 +1,15 @@
 // The card's two steps as the card composes them, for tests: datasets loaded over Home Assistant's websocket (and
 // its forecast subscriptions), and a ChartBuilder for a hass object.
 
-import { createFormatter } from '../../src/adapters/format.ts';
-import { type Hass, homeAssistantEntities, homeAssistantForecasts, homeAssistantHistory } from '../../src/adapters/home-assistant.ts';
-import { ChartBuilder, type ChartBuilderInput } from '../../src/adapters/tanstack/chart-builder.ts';
-import { tanstackTransforms } from '../../src/adapters/tanstack/transforms.ts';
-import { ForecastFeed } from '../../src/application/forecasts.ts';
-import { type ForecastLookup, loadDatasets } from '../../src/application/load-datasets.ts';
-import { type DatasetConfig, forecastKeys } from '../../src/domain/config.ts';
-import type { DateLabels } from '../../src/domain/rows.ts';
-import type { ChartWindow } from '../../src/domain/time.ts';
+import { createFormatter } from '../../src/core/adapters/format.ts';
+import { type Hass, homeAssistantEntities, homeAssistantForecasts, homeAssistantHistory } from '../../src/core/adapters/home-assistant.ts';
+import { ChartBuilder, type ChartBuilderInput } from '../../src/chart/adapters/tanstack/chart-builder.ts';
+import { tanstackTransforms } from '../../src/core/adapters/tanstack/transforms.ts';
+import { ForecastFeed } from '../../src/core/application/forecasts.ts';
+import { type ForecastLookup, loadDatasets } from '../../src/core/application/load-datasets.ts';
+import { type DatasetConfig, forecastKeys } from '../../src/core/domain/datasets.ts';
+import type { DateLabels } from '../../src/core/domain/rows.ts';
+import type { ChartWindow } from '../../src/core/domain/time.ts';
 
 /** Rows as the tests read them: value rows, wide rows and interval rows in one loose shape. */
 export type TestRow = {

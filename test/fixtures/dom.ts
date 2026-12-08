@@ -1,4 +1,4 @@
-// Just enough DOM to run the card element in Node (test/ui/card.test.ts, test/dist.test.ts): a custom element
+// Just enough DOM to run the card element in Node (test/chart/ui/card.test.ts, test/dist.test.ts): a custom element
 // registry, a shadow root built from the card's template (a flat list of elements, found by tag or by class), text,
 // attributes, classes, inline style (also what getComputedStyle reads), a tree (parents, siblings, insertBefore,
 // remove, contains), event listeners (`dispatch` calls them with any event fields, a listener may stop the event going

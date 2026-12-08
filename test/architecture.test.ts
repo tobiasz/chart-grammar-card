@@ -1,12 +1,14 @@
-// The dependency rule (docs/architecture.md): ui → adapters → application → domain, never back. The domain is
-// pure: it imports only the domain, no packages, and uses no browser globals. The application imports only the
-// domain and itself. Adapters never import the UI or the entry.
+// The dependency rules (docs/architecture.md). Packages: `core` (datasets, the pipeline, Home Assistant, formatting,
+// the header) imports only itself; a card (`chart`) imports only itself and `core`, never another card. Layers, in
+// every package: ui → adapters → application → domain, never back. The domain is pure: it imports only the domain,
+// no packages, and uses no browser globals. The application imports only the domain and itself. Adapters never
+// import the UI or the entry. A layer of a card may use the same layer and the ones below it in `core`.
 //
 // Sources are scanned as text: comments and string contents are blanked first (import specifiers are read before
 // that), which is enough for this code base (no regex literal here holds a quote or "//").
 
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -56,6 +58,7 @@ function browserGlobals(code: string): string[] {
 }
 
 function sourceFiles(dir: string): string[] {
+  if (!existsSync(dir)) return []; // a package without this layer
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     const path = join(dir, e.name);
     if (e.isDirectory()) return sourceFiles(path);
@@ -63,18 +66,35 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
-/** Imports of the files in `layer` that leave the allowed directories or files: "file: specifier". */
-function violations(layer: string, allowed: readonly string[], allowPackages: boolean): string[] {
+const PACKAGES = readdirSync(SRC, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+const CORE = 'core';
+
+/** The packages `pkg` may import: itself, and `core` for a card. */
+const reachable = (pkg: string): string[] => (pkg === CORE ? [CORE] : [pkg, CORE]);
+
+/** Relative imports of the files under `dir` (relative to SRC), with their targets relative to SRC. */
+function imports(dir: string): { name: string; spec: string; target: string | null }[] {
+  return sourceFiles(join(SRC, dir)).flatMap((file) => specifiers(readFileSync(file, 'utf8')).map((spec) => ({
+    name: relative(SRC, file),
+    spec,
+    target: spec.startsWith('.') ? relative(SRC, resolve(dirname(file), spec)) : null,
+  })));
+}
+
+/**
+ * Imports of the files in `layer` of every package that leave the allowed layers (of the package and of the ones it
+ * may import) or files of the package: "file: specifier".
+ */
+function violations(layer: string, allowed: readonly string[], allowPackages: boolean, files: readonly string[] = []): string[] {
   const out: string[] = [];
-  for (const file of sourceFiles(join(SRC, layer))) {
-    for (const spec of specifiers(readFileSync(file, 'utf8'))) {
-      const name = relative(SRC, file);
-      if (!spec.startsWith('.')) {
+  for (const pkg of PACKAGES) {
+    const paths = [...reachable(pkg).flatMap((p) => allowed.map((l) => `${p}/${l}`)), ...files.map((f) => `${pkg}/${f}`)];
+    for (const { name, spec, target } of imports(`${pkg}/${layer}`)) {
+      if (target === null) {
         if (!allowPackages) out.push(`${name}: ${spec}`);
-        continue;
+      } else if (!paths.some((path) => target === path || target.startsWith(`${path}/`))) {
+        out.push(`${name}: ${spec}`);
       }
-      const target = relative(SRC, resolve(dirname(file), spec));
-      if (!allowed.some((path) => target === path || target.startsWith(`${path}/`))) out.push(`${name}: ${spec}`);
     }
   }
   return out;
@@ -96,12 +116,21 @@ describe('architecture', () => {
     assert.deepEqual(browserGlobals(code), ['document']);
   });
 
+  it('core imports only core; a card imports only itself and core', () => {
+    assert.ok(PACKAGES.includes(CORE) && PACKAGES.includes('chart'), PACKAGES.join(', '));
+    const out = PACKAGES.flatMap((pkg) => imports(pkg)
+      .filter(({ target }) => target !== null && !reachable(pkg).some((p) => target.startsWith(`${p}/`)))
+      .map(({ name, spec }) => `${name}: ${spec}`));
+    assert.deepEqual(out, []);
+  });
+
   it('the domain imports only the domain: no packages (TanStack, d3), adapters, application or UI', () => {
     assert.deepEqual(violations('domain', ['domain'], false), []);
   });
 
   it('the domain uses no browser globals', () => {
-    const used = sourceFiles(join(SRC, 'domain')).flatMap((file) => browserGlobals(readFileSync(file, 'utf8')).map((g) => `${relative(SRC, file)}: ${g}`));
+    const used = PACKAGES.flatMap((pkg) => sourceFiles(join(SRC, pkg, 'domain')))
+      .flatMap((file) => browserGlobals(readFileSync(file, 'utf8')).map((g) => `${relative(SRC, file)}: ${g}`));
     assert.deepEqual(used, []);
   });
 
@@ -110,6 +139,6 @@ describe('architecture', () => {
   });
 
   it('adapters import neither the UI nor the entry', () => {
-    assert.deepEqual(violations('adapters', ['adapters', 'application', 'domain', 'names.ts'], true), []);
+    assert.deepEqual(violations('adapters', ['adapters', 'application', 'domain'], true, ['names.ts']), []);
   });
 });
