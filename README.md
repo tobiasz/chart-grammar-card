@@ -230,10 +230,12 @@ marks:
 
 - Each item (an object) becomes a row: the `fields` first, then the derived fields (`hour`, `day`, `weekday`, `date`),
   `entity` and `series`, then every other key of the item as it is; none of them overwrites an earlier one. An
-  attribute that is a map `{"2026-12-06T10:00:00+01:00": 512, …}` gives one row `{t: key, v: value}` per entry.
+  attribute that is a map `{"2026-12-06T10:00:00+01:00": 512, …}` gives one row `{t: key, v: value}` per entry; when
+  the values are objects (`{"2026-11": {paid: 147.6, deposit: 20}, …}`), their keys are fields of the row too
+  (`y: paid`).
 - `t` (and `start` / `end` when they are mapped) is a time: ISO 8601 with an offset or `Z` (that instant), a date
-  `2026-12-06` (local midnight), a local time without offset `2026-12-06 00:15:00` or `2026-12-06T00:15`, or a number
-  (epoch seconds below 1e11, else milliseconds). A row without a valid time is dropped. Local times across DST: a time
+  `2026-12-06` (local midnight), a month `2026-11` (local midnight on the 1st), a local time without offset
+  `2026-12-06 00:15:00` or `2026-12-06T00:15`, or a number (epoch seconds below 1e11, else milliseconds). A row without a valid time is dropped. Local times across DST: a time
   the clock skips moves forward (02:30 → 03:30); a time that happens twice is its first occurrence, unless the item
   before it is already later, so the 100 quarter hours of the day DST ends stay in order.
 - `v` is a number (or a gap); `transform` applies to it, then `filter` and `pipeline` as for other datasets.
