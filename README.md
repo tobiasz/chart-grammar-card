@@ -71,6 +71,7 @@ Every file in [`examples/`](examples) is a complete card (tested in CI against a
 | [device-energy-share](examples/device-energy-share.yaml) | the daily energy share per device, `normalize`d and stacked to 100% |
 | [energy-year-over-year](examples/energy-year-over-year.yaml) | monthly statistics on a `month` axis, last year laid over this year with `offset: -1y` |
 | [energy-month-forecast](examples/energy-month-forecast.yaml) | this month's forecast from a sensor's current state (`state:`) behind the monthly statistics |
+| [energy-time-range](examples/energy-time-range.yaml) | [time range buttons](#shared-time-range) for the whole dashboard: 7 days, 30 days or a year by month |
 
 ![Electricity prices from a list attribute, a weather forecast, a 24 h rolling average and a typical day built with groupBy, dark theme](https://raw.githubusercontent.com/tobiasz/chart-grammar-card/main/docs/images/sources-transforms-dark.png)
 
@@ -121,6 +122,9 @@ interactions:                     # see Interactions
   brush: false                    # true: a mouse drag zooms to the range (implies zoom: x)
   sync: climate                   # cards of the same group show the hovered moment together
 legend: {toggle: true}            # legend buttons hide and show series (default with color.legend)
+range:                            # see Shared time range
+  group: house                    # cards of the same group share the range picked
+  options: [7d, {span: 30d, label: 30 days, period: day}]   # this card shows the buttons
 # guides: false                   # no axes at all (sparkline)
 accessibility:                    # see Accessibility
   description: auto               # the chart in words for screen readers (default); a text of your own; false
@@ -594,6 +598,61 @@ legend:
   `legend: {toggle: false}` draws the legend as before, without buttons; a gradient legend (`color.type: continuous`)
   has none.
 
+## Shared time range
+
+Buttons that set the time range of several cards at once, as on a Grafana dashboard: the last 7 days, 30 days or a
+year. Every card with the same `range.group` follows them, charts and tables
+([Table Grammar Card](https://github.com/tobiasz/table-grammar-card#shared-time-range)) alike; the card with
+`options` shows the buttons in a row under its header.
+
+```yaml
+type: custom:chart-grammar-card
+name: Energy
+span: {length: 7d, end: day}
+range:
+  group: house
+  options:
+    - 24h                                         # a span as `span:` takes it; the button reads "24h"
+    - {span: {length: 7d, end: day}, label: 7 days}
+    - {span: {length: 30d, end: day}, label: 30 days}
+    - {span: {length: 12mo, end: month}, label: Year, period: month, resample: 1d}
+data:
+  used: {statistics: sensor.house_energy, period: day, stat: change}
+marks:
+  - lineY: {data: used, x: t, y: v, label: used, unit: kWh, precision: 1}
+```
+
+```yaml
+# Any other card of the dashboard, with its own span until a button is pressed:
+range: {group: house}
+```
+
+- At first nothing is selected and every card shows its own `span`. A press selects that option for the whole group:
+  every card of the group fetches its span at once, and the button is shown pressed. Pressed again, it clears the
+  selection: every card has its own span again.
+- `period` replaces the `period` of every statistics dataset of the group, and `resample` the `resample` of every
+  history dataset (not `as: intervals`), only when the option sets them: a year of hourly statistics would be 8,760
+  rows. Lists, states, forecasts, literal rows and derived datasets are not changed, nor a dataset's own `span` or
+  `offset` (yesterday laid over today is the same day earlier in the new range).
+- An option is a span (`7d`, `12mo`, `{length: 30d, end: day}`; a span mapping needs its `length`) or a mapping with
+  `span`, `label`, `period` and `resample`. The label defaults to the span as written (`7d`; `{length: 12mo, end:
+  month}` reads "12mo"); write labels in your dashboard's language.
+- Cards compare options by span, period and resample, never by label: two cards may offer different buttons, and a
+  card's button is pressed when the group's selection is its range.
+- The selection applies while a card of the group that shows buttons is on screen; a view without one shows every
+  card with its own span.
+- The browser remembers the selection per group (in its local storage, not per user) and the next visit starts with
+  it, if the first card with buttons offers it. The same group name on two dashboards shares the remembered choice:
+  give each dashboard its own group to keep them apart.
+- A new range redraws the chart on screen: the zoom starts over, series hidden from the legend stay hidden.
+- Home Assistant keeps history for 10 days by default (the recorder's `purge_keep_days`): for longer ranges use
+  statistics, which it keeps for good.
+- A mistake is a config error that names the option: `range option "Year": period: 5minute, hour, day, week, month,
+  not "months"`. Unknown options in `range` or in an option, a missing `group`, a span or resample that does not read
+  and two options of the same range are errors too.
+- The buttons are a group named "Time range" for screen readers (in English and Polish), each a toggle button
+  (`aria-pressed`).
+
 ## JS escape hatch
 
 `definition` is a JS function body that gets the data and the whole TanStack API and returns a spec
@@ -690,6 +749,8 @@ Colors follow the Home Assistant theme (`--primary-text-color`, `--secondary-tex
 | `chart-grammar-card-background`, `-card-border-radius`, `-card-border-width`, `-card-box-shadow`, `-card-backdrop-filter` | the `ha-card` defaults |
 | `chart-grammar-icon-background`, `chart-grammar-icon-color` | translucent gray, `primary-text-color` |
 | `chart-grammar-tooltip-background`, `-tooltip-color`, `-tooltip-border`, `-tooltip-border-radius`, `-tooltip-shadow` | card background, text color, divider |
+| `chart-grammar-range-color`, `-range-border-color` | `primary-text-color`, `divider-color`: the time range buttons |
+| `chart-grammar-range-active-background`, `-range-active-color` | `primary-color`, `text-primary-color`: the pressed one |
 
 Numbers, times and dates follow the language, number format and time format of the user's Home Assistant profile. Units
 too, as Home Assistant writes them in the header, the tooltip and `format: {unit}`: "21 °C" and "2 kW" with a space,

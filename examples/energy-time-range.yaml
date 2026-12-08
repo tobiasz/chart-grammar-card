@@ -1,0 +1,22 @@
+# Time range buttons for a whole dashboard, as in Grafana: 7 days, 30 days or a year. A press sets the range of
+# every card with `range: {group: house}` on the page, charts and tables alike, and how fine their data is:
+# statistics by the day, or by the month for a year (`period`); history in hourly to daily buckets (`resample`).
+# Pressed again, the button gives every card its own span back. The browser remembers the choice.
+type: custom:chart-grammar-card
+name: Energy
+icon: mdi:lightning-bolt
+span: {length: 7d, end: day}
+range:
+  group: house
+  options:
+    - {span: {length: 7d, end: day}, label: 7 days, resample: 1h}
+    - {span: {length: 30d, end: day}, label: 30 days, resample: 6h}
+    - {span: {length: 12mo, end: month}, label: Year, period: month, resample: 1d}
+data:
+  used: {statistics: sensor.house_energy, period: day, stat: change}
+marks:
+  - areaY: {data: used, x: t, y: v, fill: '#8b7cf6', gradient: [0.3, 0], decorative: true}
+  - lineY: {data: used, x: t, y: v, stroke: '#8b7cf6', strokeWidth: 2, label: used, unit: kWh, precision: 1}
+  - dot: {data: used, x: t, y: v, fill: '#8b7cf6', r: 2.5, decorative: true}
+scales:
+  y: {domain: [0, null], format: {unit: kWh, precision: 0}}

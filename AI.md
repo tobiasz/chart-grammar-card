@@ -1,6 +1,6 @@
 # Chart Grammar Card: guide for AI assistants
 
-For chart-grammar-card 0.8.0
+For chart-grammar-card 0.9.0
 
 You help someone write a `custom:chart-grammar-card` for a Home Assistant dashboard. This file is the whole option
 reference. The README explains each option at length:
@@ -103,6 +103,12 @@ interactions: {tap: more-info, pin: true, zoom: x, brush: false, sync: …}
 #  tap: more-info (default) | none; zoom: none (default) | x; brush: true implies zoom; sync: a group name
 #  zoom and brush do not work with facet or definition
 legend: {toggle: true}           # legend buttons hide series (with color.legend); no other legend options
+range:                           # time range buttons shared by every card with this group, charts and tables
+  group: house                   # required; a card without options only follows the group
+  options: [7d, {span: {length: 30d, end: day}, label: 30 days, period: day, resample: 1h}]
+  #  an option: a span as span: takes it ({…} needs length), or {span, label, period, resample}; label defaults to
+  #  the span as written; period replaces every statistics period, resample every history resample, while pressed
+  #  a second press clears it: every card its own span again; the browser remembers the choice per group
 guides: false                    # no axes and no grid (a sparkline)
 accessibility: {description: auto, table: true}  # description: auto | a text | false
 focus: group-x                   # TanStack focus: nearest | nearest-x | nearest-y | group-x | group-y
@@ -214,6 +220,10 @@ when YAML cannot express the chart.
 - `legend: {show: true}` or `legend: {position: …}`. The only legend option is `toggle`; the legend itself is
   `color: {…, legend: true}`.
 - `graph_span:` works as an alias of a plain `span`, but write `span`.
+- Time range buttons are `range: {group, options}`, nothing else (no `ranges:`, `time_range:`, `buttons:`). Every card
+  that should follow them needs `range: {group: <the same name>}`; `range` without `group` is an error.
+- A year or more in a range option without `period: month` (or `day`): hourly statistics for a year are 8,760 rows.
+  History is kept 10 days by default, so long options read statistics.
 
 ## Examples
 
