@@ -9,7 +9,7 @@ configured exactly as in the TanStack Charts documentation: `lineY`, `areaY`, `d
 
 ![Four example cards in a dark theme: humidity with humidifier bands and a comfort zone, solar versus house power, today versus yesterday, grid energy bought and sold](https://raw.githubusercontent.com/tobiasz/chart-grammar-card/main/docs/images/overview-dark.png)
 
-Status: early (0.5.x). Built on TanStack Charts 1.x (stable API). Not affiliated with TanStack.
+Status: early (0.x). Built on TanStack Charts 1.x (stable API). Not affiliated with TanStack.
 
 Coming from apexcharts-card? [MIGRATION.md](MIGRATION.md) is a guide written for an AI agent that rewrites your cards
 (option mapping tables, what is not supported yet, a worked example).
@@ -697,18 +697,10 @@ dashboard administrators can change that configuration; do not paste expressions
 
 ## Development
 
-The card is strict TypeScript in layers (domain, application, adapters, UI), with what is not specific to charts
-(datasets, Home Assistant, the pipeline, formatting, the header) in `src/core/`; see
-[docs/architecture.md](docs/architecture.md). Node 24 runs the sources and tests directly, without a build step.
-
-```sh
-npm install
-npm test           # node:test in three time zones, without a browser: the layers, the card element, every
-                   # documented card and the built bundle
-npm run typecheck  # tsc over src/ and test/
-npm run build      # dist/chart-grammar-card.js (minified, third-party licenses appended)
-npm run dev        # dist/chart-grammar-card-dev.js, element <chart-grammar-card-dev>, next to an installed card
-```
+The sources, the tests and the release script are in
+[tobiasz/grammar-cards](https://github.com/tobiasz/grammar-cards), with the data layer this card shares with other
+cards (datasets, Home Assistant, the pipeline, formatting); this repository holds what HACS installs and what you
+read here. Report problems with the card here; pull requests with code go to grammar-cards.
 
 ## License
 

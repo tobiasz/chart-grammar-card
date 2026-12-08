@@ -1,8 +1,0 @@
-{
-  // Tests and fixtures, with Node types; the sources they import are checked again in this context.
-  "extends": "../tsconfig.json",
-  "compilerOptions": {
-    "types": ["node"]
-  },
-  "include": ["../src", "."]
-}

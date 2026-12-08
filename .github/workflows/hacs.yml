@@ -1,0 +1,18 @@
+name: HACS
+
+# What HACS installs from this repository: hacs.json, the README and dist/chart-grammar-card.js in the releases.
+# The sources are in tobiasz/grammar-cards (scripts/publish.mjs updates this repository).
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+jobs:
+  hacs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: hacs/action@main
+        with:
+          category: plugin
