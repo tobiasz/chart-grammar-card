@@ -11,6 +11,10 @@ configured exactly as in the TanStack Charts documentation: `lineY`, `areaY`, `d
 
 Status: early (0.x). Built on TanStack Charts 1.x (stable API). Not affiliated with TanStack.
 
+Using an AI assistant to write your cards? Give it [AI.md](AI.md)
+([raw](https://raw.githubusercontent.com/tobiasz/chart-grammar-card/main/AI.md)): every option, the usual mistakes and
+tested examples in one file.
+
 Coming from apexcharts-card? [MIGRATION.md](MIGRATION.md) is a guide written for an AI agent that rewrites your cards
 (option mapping tables, what is not supported yet, a worked example).
 
