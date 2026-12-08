@@ -1,6 +1,6 @@
 # Chart Grammar Card: guide for AI assistants
 
-For chart-grammar-card 0.9.0
+For chart-grammar-card 0.9.1
 
 You help someone write a `custom:chart-grammar-card` for a Home Assistant dashboard. This file is the whole option
 reference. The README explains each option at length:
@@ -127,8 +127,9 @@ A mark reads fields of its dataset's rows by name.
 | `forecast` | `t` and every key of the item |
 | `state` | `t` (now), `v`, `state`, `last_changed`, `last_updated`, every attribute |
 
-Every row with a time `t` also has `hour` (0–23), `day`, `weekday`, `month`, `year` and `date` (local midnight). On
-these fields a category axis covers the whole window: `barY: {x: day, y: v}` gives one bar slot per day,
+Every row with a time `t` also has `hour` (0–23), `day`, `weekday`, `month`, `year` and `date` (local midnight). A
+list item's own key of one of these names wins: with `month: "2024-01"` in the items, `month` is "2024-01". On the
+derived fields a category axis covers the whole window: `barY: {x: day, y: v}` gives one bar slot per day,
 `cell: {x: hour, y: day, color: v}` is a heatmap.
 
 Text states (`on`, `heat`, `unavailable`) are not numbers: `v` is a gap. Draw them with `as: intervals` and a `rect`.
@@ -203,16 +204,17 @@ when YAML cannot express the chart.
 
 ## Common mistakes
 
-- `series:`, `entities:` or a top-level `entity:` (apexcharts habits). The card ignores them and reports
-  "Missing `data:` (datasets)" or "Missing `marks:` (chart layers)".
-- A dataset without a source, such as `{entity: sensor.x}`. It stays empty without an error. Every dataset needs one of
-  `history`, `statistics`, `list`, `forecast`, `state`, `rows` or `from`.
+- `series:`, `entities:` or a top-level `entity:` (apexcharts-card and mini-graph-card habits). Without `data:` the
+  error names the card they come from; next to `data:` and `marks:` they do nothing. Write datasets and layers.
+- A dataset without a source, such as `{entity: sensor.x}`: an error (`dataset "x": no source`). Every dataset needs
+  one of `history`, `statistics`, `list`, `forecast`, `state`, `rows` or `from`.
 - `- type: line` or `- line: {…}` in `marks:` gives `unknown mark "type"`. A mark is `- lineY: {…}`. apexcharts
   `line` → `lineY`, `area` → `areaY`, `column` → `barY`, `scatter` → `dot`.
 - `x: time`, `y: state`, `y: value`. History and statistics rows have `t` and `v`: write `x: t, y: v`. A field that
   does not exist usually draws nothing, and the card does not report it.
 - A field name in `stroke` or `fill` (`fill: series`). Use a color, or `label` plus `color: {domain, range}`.
-- `1month`, `-1month`, `1 hour`. Durations are `1mo`, `-1mo`, `1h`. An unreadable `span` falls back to 24h silently.
+- `1month`, `-1month`, `1 hour`, `5minutes`: an error that names the option (`span: "1month" is not a duration`).
+  Durations are `1mo`, `-1mo`, `1h`, `5min`. Only an `offset` takes a sign; `refresh` takes no `mo` or `y`.
 - `curve` on `barY` or `differenceY`: an error. Curves work only on the marks listed above.
 - `list:` without `attribute:`: an error. `history:` with a list of attributes: an error (it reads one).
 - Two sources in one dataset (`history` and `list`), or `resample`/`transform` next to `from`: an error.

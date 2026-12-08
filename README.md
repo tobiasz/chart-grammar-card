@@ -16,7 +16,8 @@ Using an AI assistant to write your cards? Give it [AI.md](AI.md)
 tested examples in one file.
 
 Coming from apexcharts-card? [MIGRATION.md](MIGRATION.md) is a guide written for an AI agent that rewrites your cards
-(option mapping tables, what is not supported yet, a worked example).
+(option mapping tables, what is not supported yet, a worked example). A card without `data:` that has `series:`,
+`entities:` or a top-level `entity:` says which card that syntax comes from and points there.
 
 ## Installation
 
@@ -136,11 +137,17 @@ Durations are a number and a unit: `s`, `min`, `h`, `d`, `w`, `mo` (calendar mon
 minutes, as it always was here (write `min`: `m` reads like a month to many). Whole days, weeks, months and years follow
 the calendar: on a daylight-saving day `span: {length: 1d, start: day}` is 23 or 25 hours long, `24h` / `1d` / `7d`
 lengths and offsets move by calendar days (the same time of day), and `mo` / `y` by calendar months, never by a fixed
-number of milliseconds (a month back from 31 March is 28 February).
+number of milliseconds (a month back from 31 March is 28 February). A duration the card cannot read is a config error
+that names the option and the value: `span: "1month" is not a duration (s, min, h, d, w, mo, y: 1mo, 24h, 30d)`. That
+holds for `span` (its `length` and `offset`, and a `start` / `end` that is no period), `graph_span`, `refresh`
+(no `mo` or `y`; `false` turns it off) and a dataset's `span`, `offset` and `resample`. A length takes no sign; an
+offset may (`-1d`, `+2h`).
 
 ## `data`: datasets
 
-Every key is a dataset name; a mark picks one with `data: name` (without `data` a mark uses the first dataset).
+Every key is a dataset name; a mark picks one with `data: name` (without `data` a mark uses the first dataset). Each
+dataset takes one source from the table below; a dataset without one (`{entity: sensor.x}`) is an error:
+`dataset "x": no source: give one of history, statistics, rows, list, forecast, state or from`.
 
 | Source | Rows |
 | --- | --- |
@@ -193,7 +200,9 @@ slot for every local day, month or year the window touches (`span: {length: 14d,
 `span: 14d` that does not start at midnight touches 15 days, a rolling `span: 12mo` 13 months). A line or area on
 `x: hour` (a linear axis) spans 0–23 the same way, not rounded by `nice`, unless `scales.x` sets a `domain` or `nice`.
 Derived fields come from the row's time on the axis: with `offset: -1y`, last year's January sits in this year's
-January slot. `rows`, `values` and literal data keep their own values (first-seen order, numbers ascending).
+January slot. `rows`, `values` and literal data keep their own values (first-seen order, numbers ascending), and so
+does a list item's own key of such a name (`month: "2024-01"`, see [Lists](#lists-in-attributes-list)) when none of
+its values is a slot of the window.
 
 ### Live updates
 
@@ -236,8 +245,10 @@ marks:
   - ruleX: {values: "= [new Date(range.now)]", strokeDasharray: '4 4', decorative: true}   # now
 ```
 
-- Each item (an object) becomes a row: the `fields` first, then the derived fields (`hour`, `day`, `weekday`, `date`),
-  `entity` and `series`, then every other key of the item as it is; none of them overwrites an earlier one. An
+- Each item (an object) becomes a row: the `fields` first, then the derived fields (`hour`, `day`, `weekday`, `month`,
+  `year`, `date`), `entity` and `series`, then every other key of the item as it is; none of them overwrites an
+  earlier one. The exception is an item key named like a derived field: the item's own value wins (`month:
+  "2024-01"` stays "2024-01"), and the derived field fills in only for items without that key. An
   attribute that is a map `{"2026-12-06T10:00:00+01:00": 512, …}` gives one row `{t: key, v: value}` per entry; when
   the values are objects (`{"2026-11": {paid: 147.6, deposit: 20}, …}`), their keys are fields of the row too
   (`y: paid`).
