@@ -11,6 +11,9 @@ configured exactly as in the TanStack Charts documentation: `lineY`, `areaY`, `d
 
 Status: early (0.x). Built on TanStack Charts 1.x (stable API). Not affiliated with TanStack.
 
+Cards on one dashboard can share a time range, as in Grafana: buttons for 24 h, 7 days, 30 days or a year that every
+card follows, charts and tables alike (see [Shared time range](#shared-time-range), with a recording).
+
 Using an AI assistant to write your cards? Give it [AI.md](AI.md)
 ([raw](https://raw.githubusercontent.com/tobiasz/chart-grammar-card/main/AI.md)): every option, the usual mistakes and
 tested examples in one file.
@@ -615,6 +618,12 @@ Buttons that set the time range of several cards at once, as on a Grafana dashbo
 year. Every card with the same `range.group` follows them, charts and tables
 ([Table Grammar Card](https://github.com/tobiasz/table-grammar-card#shared-time-range)) alike; the card with
 `options` shows the buttons in a row under its header.
+
+![Four cards of a home dashboard following the time range buttons: 7 days, 30 days and a year; the moment pointed at in one chart shows in all three](https://raw.githubusercontent.com/tobiasz/chart-grammar-card/main/docs/images/shared-time-range.gif)
+
+The dashboard above is [demo/home.html](https://github.com/tobiasz/grammar-cards/blob/main/demo/home.html) in
+[tobiasz/grammar-cards](https://github.com/tobiasz/grammar-cards), on made-up data; its cards also share the moment
+pointed at (`interactions.sync`, see [Interactions](#interactions)).
 
 ```yaml
 type: custom:chart-grammar-card
