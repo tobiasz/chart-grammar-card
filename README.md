@@ -9,6 +9,9 @@ configured exactly as in the TanStack Charts documentation: `lineY`, `areaY`, `d
 
 ![Four example cards in a dark theme: humidity with humidifier bands and a comfort zone, solar versus house power, today versus yesterday, grid energy bought and sold](https://raw.githubusercontent.com/tobiasz/chart-grammar-card/main/docs/images/overview-dark.png)
 
+**[Live demo](https://tobiasz.github.io/grammar-cards/)**: every example of both cards, drawn in your browser from
+made-up data, with its YAML to copy.
+
 Status: early (0.x). Built on TanStack Charts 1.x (stable API). Not affiliated with TanStack.
 
 Cards on one dashboard can share a time range, as in Grafana: buttons for 24 h, 7 days, 30 days or a year that every
