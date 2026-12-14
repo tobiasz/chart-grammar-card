@@ -27,10 +27,10 @@ Coming from apexcharts-card? [MIGRATION.md](MIGRATION.md) is a guide written for
 
 ## Installation
 
-**HACS**: search for *Chart Grammar Card* in HACS, download it and reload the browser. Or open it in HACS straight
-away:
+**Marketplace (HACS)**: search for *Chart Grammar Card* in the Marketplace (HACS on Home Assistant before 2026.11),
+download it and reload the browser. Or open it there straight away:
 
-[![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=tobiasz&repository=chart-grammar-card&category=plugin)
+[![Open Marketplace repository on My Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=tobiasz&repository=chart-grammar-card&category=plugin)
 
 **Manual**: copy `dist/chart-grammar-card.js` to `/config/www/`, then add it under *Settings → Dashboards → ⋮ →
 Resources* as a JavaScript module: `/local/chart-grammar-card.js`.
