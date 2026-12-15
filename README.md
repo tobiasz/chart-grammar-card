@@ -174,7 +174,8 @@ header:
   sensor.house_energy, period: hour, stat: change, offset: -1d}`), and shows the change next to the value: "▼ −12.4%".
   The other dataset counts only up to now: its rows from later are left out, and the period now falls in (its
   statistics `period` or `resample` step) counts for the part gone by, so today so far is compared with yesterday up
-  to the same time. `delta`: `percent` (default), `difference` ("−1.2 kWh") or `both`. `better: lower` (energy,
+  to the same time. When the item's own rows end earlier, the comparison ends there too: hourly statistics have no
+  row yet for the hour in progress, so at 21:20 today's rows end at 21:00 and yesterday counts up to 21:00. `delta`: `percent` (default), `difference` ("−1.2 kWh") or `both`. `better: lower` (energy,
   costs) or `higher` (solar) colors the change with the theme's `success-color` and `error-color`; without it, the
   change has the secondary text color. A change against 0 is shown as a difference.
 - **Actions**: an item with an entity (an entity item, or a dataset item with one entity) is a button: a tap opens

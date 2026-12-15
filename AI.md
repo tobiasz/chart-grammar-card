@@ -1,6 +1,6 @@
 # Chart Grammar Card: guide for AI assistants
 
-For chart-grammar-card 0.11.0
+For chart-grammar-card 0.11.1
 
 You help someone write a `custom:chart-grammar-card` for a Home Assistant dashboard. This file is the whole option
 reference. The README explains each option at length:
@@ -57,7 +57,7 @@ header:                          # values next to the name
   - {entity: sensor.…, name: now, unit: kW, precision: 1, attribute: …, transform: "v / 1000"}
   - {data: today, value: v, aggregate: sum, vs: yesterday, delta: percent, better: lower, name: today so far}
 #  data: a dataset instead of an entity; aggregate: last (default) | first | sum | mean | min | max
-#  vs: another dataset (usually the same with offset), counted up to now; delta: percent | difference | both
+#  vs: another dataset (usually the same with offset), counted up to now (or the end of its own rows); delta: percent | difference | both
 #  better: lower | higher colors the change; tap_action, hold_action, double_tap_action: Home Assistant actions
 #  (an item with an entity opens its more-info on a tap by default; tap_action: {action: none} leaves it as text)
 data:                            # datasets by name; exactly one source each
