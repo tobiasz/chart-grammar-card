@@ -116,8 +116,10 @@ span: 24h                         # window ending now (s, min, h, d, w, mo, y); 
 height: 200                       # chart height in px; default 180
 refresh: 5min                     # data refresh; default 5 min, at least 10 s; false = only on load and reconnect
 live: true                        # redraw when an entity changes (default); false = only on refresh
-header:                           # live states above the chart
+header:                           # values above the chart; see Header
   - {entity: sensor.house_power, name: now, precision: 1, unit: kW, transform: "v / 1000"}
+  # - {data: p, aggregate: max, name: peak}   # a value of a dataset; vs: another one gives the change
+  # tap_action, hold_action, double_tap_action: Home Assistant actions (a tap opens the entity by default)
 data:                             # datasets
   p: {history: sensor.house_power, transform: v / 1000, resample: 15min}
 marks:                            # layers
@@ -128,12 +130,12 @@ color: {range: ['#8b7cf6']}       # color scale and legend
 # tooltip: false                  # or {title: "= x.toLocaleTimeString()"}
 # highlight: none                 # focused series stays, the others dim: series (default with 2+ series) | none
 interactions:                     # see Interactions
-  tap: more-info                  # a click on a point opens its entity (default) | none
+  tap: more-info                  # a click on a point opens its entity (default) | none | an action
   pin: true                       # a click without an entity pins the tooltip (default)
   zoom: x                         # none (default) | x: Ctrl + wheel, pinch, drag; double click resets
   brush: false                    # true: a mouse drag zooms to the range (implies zoom: x)
   sync: climate                   # cards of the same group show the hovered moment together
-legend: {toggle: true}            # legend buttons hide and show series (default with color.legend)
+legend: {toggle: true}            # legend buttons hide and show series (default with color.legend); a hold: one alone
 range:                            # see Shared time range
   group: house                    # cards of the same group share the range picked
   options: [7d, {span: 30d, label: 30 days, period: day}]   # this card shows the buttons
@@ -153,6 +155,41 @@ that names the option and the value: `span: "1month" is not a duration (s, min, 
 holds for `span` (its `length` and `offset`, and a `start` / `end` that is no period), `graph_span`, `refresh`
 (no `mo` or `y`; `false` turns it off) and a dataset's `span`, `offset` and `resample`. A length takes no sign; an
 offset may (`-1d`, `+2h`).
+
+## `header`: values above the chart
+
+```yaml
+header:
+  - {entity: sensor.house_power, name: now, precision: 1, unit: kW, transform: "v / 1000"}
+  - {data: today, aggregate: sum, vs: yesterday, better: lower, name: today so far}
+```
+
+- **An entity item** shows the entity's state (or its `attribute`) live, with its unit (`unit` sets another),
+  `precision` (default 1) and name (`name`, else the entity's name). `transform` is an expression over the value `v`.
+- **A dataset item** (`data:`) shows a value of one of the card's datasets: the field `value` (default `v`) of its rows
+  reduced by `aggregate`: `last` (default), `first`, `sum`, `mean`, `min` or `max`. The unit and name come from the
+  dataset's entity when it has one (for wide rows, the entity of the column `value`). It follows the time range
+  buttons (`range`): a sum is the sum of the range shown.
+- **`vs:`** compares it with another dataset, usually the same one with an `offset` (`yesterday: {statistics:
+  sensor.house_energy, period: hour, stat: change, offset: -1d}`), and shows the change next to the value: "▼ −12.4%".
+  The other dataset counts only up to now: its rows from later are left out, and the period now falls in (its
+  statistics `period` or `resample` step) counts for the part gone by, so today so far is compared with yesterday up
+  to the same time. `delta`: `percent` (default), `difference` ("−1.2 kWh") or `both`. `better: lower` (energy,
+  costs) or `higher` (solar) colors the change with the theme's `success-color` and `error-color`; without it, the
+  change has the secondary text color. A change against 0 is shown as a difference.
+- **Actions**: an item with an entity (an entity item, or a dataset item with one entity) is a button: a tap opens
+  the entity's more-info dialog, as in Home Assistant's own cards, and Enter or Space does on a focused item.
+  `tap_action`, `hold_action` and `double_tap_action` take Home Assistant's actions (`more-info`, `toggle`,
+  `navigate`, `url`, `perform-action`, `assist`, `none`) with their options and `confirmation`; Home Assistant runs
+  them, as for its own cards. `tap_action: {action: none}` leaves an item as text.
+
+  ```yaml
+  header:
+    - entity: sensor.house_power
+      hold_action: {action: navigate, navigation_path: /energy}
+  ```
+- A mistake shows in its item instead of the value, e.g. `vs: no dataset "last_week"` or `aggregate: last, first,
+  sum, mean, min, max, not "total"`.
 
 ## `data`: datasets
 
@@ -580,7 +617,8 @@ highlight: series   # default when one plot draws two or more series; none (or f
 
 ```yaml
 interactions:
-  tap: more-info   # activating a point opens Home Assistant's more-info dialog of its entity (default); none
+  tap: more-info   # activating a point opens Home Assistant's more-info dialog of its entity (default); none;
+                   # or an action: {action: navigate, navigation_path: /energy}
   pin: true        # activating a point that opens nothing pins its tooltip (default); false
   zoom: x          # none (default); x: zoom and pan along the x axis
   brush: true      # a mouse drag selects a range and zooms to it (implies zoom: x)
@@ -596,6 +634,9 @@ legend:
   the mark draws. Points without one (literal rows, groups of a pipeline) and `tap: none` pin the tooltip instead
   (`pin: true`): it stays until a click elsewhere or Escape. Before 0.6 a click pinned the tooltip everywhere; write
   `tap: none` for that.
+- **An action** (`tap: {action: navigate, navigation_path: /energy}`, any of Home Assistant's actions, as in
+  [Header](#header-values-above-the-chart)): activating a point runs it, with the point's entity (a `more-info` action
+  opens that entity, or the action's own `entity`). Home Assistant runs it, `confirmation` included.
 - **Zoom** (`zoom: x`): Ctrl + wheel (⌘ + wheel on a Mac), a trackpad pinch or a two-finger pinch zooms at the
   pointer; a plain wheel scrolls the page, and a vertical swipe still does on a touch screen. While zoomed, a mouse
   drag, Shift + wheel or a horizontal wheel pans; a double click, a double tap or the button in the card's corner
@@ -615,7 +656,8 @@ legend:
   until it changes), and nothing outside its zoom window. A tooltip pinned in one card pins the moment in all of them,
   until a click outside them or Escape. A card is in its group while its chart is on screen.
 - **Legend** (`legend.toggle`): the legend is a row of buttons, one per series; pressing one hides its series (lines,
-  tooltip lines, the table column and the description) and pressing it again shows it. Every series keeps its color;
+  tooltip lines, the table column and the description) and pressing it again shows it. Holding one (half a second), or
+  Shift + click, shows its series alone; doing it again shows every series. Every series keeps its color;
   the y axis fits the series shown. Hidden series stay hidden through refreshes, not through a reload or a new config.
   `legend: {toggle: false}` draws the legend as before, without buttons; a gradient legend (`color.type: continuous`)
   has none.

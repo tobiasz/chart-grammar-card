@@ -1,6 +1,6 @@
 # Chart Grammar Card: guide for AI assistants
 
-For chart-grammar-card 0.10.0
+For chart-grammar-card 0.11.0
 
 You help someone write a `custom:chart-grammar-card` for a Home Assistant dashboard. This file is the whole option
 reference. The README explains each option at length:
@@ -53,8 +53,13 @@ span: 24h                        # the window, ending now (default 24h)
 height: 180                      # chart height in px (default 180)
 refresh: 5min                    # fetch history and statistics again (default 5min, at least 10s); false: load only
 live: true                       # redraw when an entity changes (default); false: only on refresh
-header:                          # live values next to the name
+header:                          # values next to the name
   - {entity: sensor.…, name: now, unit: kW, precision: 1, attribute: …, transform: "v / 1000"}
+  - {data: today, value: v, aggregate: sum, vs: yesterday, delta: percent, better: lower, name: today so far}
+#  data: a dataset instead of an entity; aggregate: last (default) | first | sum | mean | min | max
+#  vs: another dataset (usually the same with offset), counted up to now; delta: percent | difference | both
+#  better: lower | higher colors the change; tap_action, hold_action, double_tap_action: Home Assistant actions
+#  (an item with an entity opens its more-info on a tap by default; tap_action: {action: none} leaves it as text)
 data:                            # datasets by name; exactly one source each
   a: {history: sensor.…}                         # rows {t, v, entity, series}
   b: {history: [sensor.…, sensor.…]}             # several entities in one dataset, series = entity name
@@ -100,9 +105,10 @@ facet: {data: …, by: series, columns: 3}   # small multiples; also minWidth, g
 tooltip: {title: "= fmt.date(x, 'ddd d MMMM, HH:mm')"}  # or tooltip: false
 highlight: series                # series | none: the other series dim while a point is focused
 interactions: {tap: more-info, pin: true, zoom: x, brush: false, sync: …}
-#  tap: more-info (default) | none; zoom: none (default) | x; brush: true implies zoom; sync: a group name
+#  tap: more-info (default) | none | an action ({action: navigate, navigation_path: /energy}); zoom: none (default) | x
+#  brush: true implies zoom; sync: a group name
 #  zoom and brush do not work with facet or definition
-legend: {toggle: true}           # legend buttons hide series (with color.legend); no other legend options
+legend: {toggle: true}           # legend buttons hide series, a hold shows one alone (with color.legend); no other options
 range:                           # time range buttons shared by every card with this group, charts and tables
   group: house                   # required; a card without options only follows the group
   options: [7d, {span: {length: 30d, end: day}, label: 30 days, period: day, resample: 1h}]
