@@ -14,7 +14,8 @@ Or paste this file, README.md and your card's YAML to the agent.
 
 You move `custom:apexcharts-card` cards (and wrapper cards that take the same configuration) to
 `custom:chart-grammar-card`. The goal is the same message, not the same pixels: the same data, time window, series,
-colors, units and header states. README.md describes the target format; read it before the first card.
+colors, units and header states. README.md describes the target format; read it before the first card. Cards written
+for apexcharts-card 3.0 (December 2026) also use the options in "Mapping: apexcharts-card 3.0".
 
 ## Rules
 
@@ -26,8 +27,9 @@ colors, units and header states. README.md describes the target format; read it 
    propose two cards or a `facet`. Build a second axis (a named scale, `scales.<name>: {channel: y, side: right}` and
    `yScale: <name>` on the mark; it takes `domain`, `format`, `ticks` and `nice` like `y`) only when the user asks
    for it.
-4. **JS expressions** in apexcharts-card are function bodies (`transform: "return x / 1000;"`, `EVAL:function…`). Here
-   they are expressions after `=`, or bare in `transform` / `filter`:
+4. **JS expressions** in apexcharts-card are function bodies (`transform: "return x / 1000;"`, `EVAL:function…`, and
+   in 3.0 `[[[ return …; ]]]` in any option). Here they are expressions after `=`, or bare in `transform` / `filter`;
+   an option that takes no expression here gets a fixed value, listed under "Differences":
    - `transform` gets the number `v` (the state is already a number): `return x / 1000;` → `v / 1000`. `null` drops
      the point (a gap). Turn several statements into one expression or `(() => { … })()`.
    - A text state (`on`/`off`, modes) does not reach `transform`, because it is not a number: use `as: intervals` with
@@ -133,6 +135,35 @@ colors, units and header states. README.md describes the target format; read it 
 | columns per month (`group_by: {duration: 1month}` is not possible there; `statistics` with `period: month`) | `statistics: …`, `period: month`, `stat: change` and `barY` with `x: month` (one slot per month of the window); a year over year comparison: the same dataset with `offset: -1y` as a second mark |
 | `show.legend_value`, `in_legend`, `offset_in_name`, `hidden_by_default`, `extremas` | drop; `datalabels` → a `text` mark only on request |
 | `yaxis_id` | see rule 3 |
+
+## Mapping: apexcharts-card 3.0
+
+The tables above hold for both versions. In 3.0 a card without `layout` (or with `layout: modern`) shows the header
+with the state of every series and uses it as the legend; `layout: classic` is the 2.x look.
+
+| apexcharts-card 3.0 | chart-grammar-card |
+| --- | --- |
+| no `layout`, `layout: modern` | a `header:` entry for every series unless `show.in_header: false` (none with `header.show_states: false`), and a legend from the color scale (rule 6) |
+| `layout: classic` | as a 2.x card |
+| hovering a series in the header fades the others | nothing: `highlight: series` is the default with 2+ series |
+| `header.icon` | `icon` |
+| `header.colorize_states`, `states_align`, `position`, `mode`, `size`, `show.background: false` | drop |
+| `compare: true` or `1` (the previous period, one `graph_span` back) | a second dataset of the same entity with `offset` of minus the span (`span: 24h` → `offset: -24h`, `7d` → `-7d`) and its own mark and label, as for `offset` above |
+| `compare: -1y`, `compare: [-1span, -1y]` | one such dataset per period (`offset: -1y`) |
+| offsets in spans (`-1span`) that follow the range selector, `show.header_compare`, `show.tooltip_compare`, `diff_pct` | not supported: an `offset` is fixed and a range button keeps it; list under "Differences" |
+| `sync` (cards sharing hover, range and zoom) | `interactions: {sync: <group>}` (the moment shown) and `range: {group: <group>}` (the time range) on every card; zoom is not shared, list under "Differences" |
+| `range_selector` presets | `range: {group, options}` on the card that shows the buttons (each option a span, or `span` with `label`, `period`, `resample`), `range: {group}` on the others |
+| a range selector card without series | the buttons on one of the charts (`range.options`) |
+| the `calendar` preset, navigation arrows (`step`, `skip`, `max`), the compare control | not supported; list under "Differences" |
+| a window reaching before the recorder's history (3.0 shows hourly statistics there by itself) | a `statistics` dataset (`period: hour`, `stat: mean`) for spans longer than the history (10 days by default); range options with a `period` for long ranges |
+| `downsample: true` | `resample` at a step that fits the span (`15min` for a day, `1h` for a week); zooming in does not bring the detail back |
+| `modern_tooltip` (the default), `modern_tooltip: {enabled: false}` | drop: the card's tooltip lists every series at the moment |
+| `modern_tooltip.custom` | `tooltip.title` on the card or `tooltip: "= …"` on a mark (rule 4) |
+| `show.in_tooltip: false` | `tooltip: false` on that mark |
+| `show.chart_stats`, `header_stats` | not supported; a `ruleY` at a fixed value only on request; list under "Differences" |
+| `energy_date_selection: true` | not supported (the card shows its own `span` or the `range` of its group); list under "Differences" |
+| `header_actions`, the `isolate-series` action, buttons of other cards hiding series (`fire-dom-event` with `chart_id`) | not supported: a click on a point opens its entity (`interactions.tap`), the legend's buttons hide and show series (`legend.toggle`); list under "Differences" |
+| `chart_type: candlestick` | the `definition` escape hatch, or keep ApexCharts |
 
 ## Example: a `data_generator` over an attribute list
 

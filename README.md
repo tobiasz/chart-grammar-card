@@ -35,6 +35,9 @@ download it and reload the browser. Or open it there straight away:
 **Manual**: copy `dist/chart-grammar-card.js` to `/config/www/`, then add it under *Settings → Dashboards → ⋮ →
 Resources* as a JavaScript module: `/local/chart-grammar-card.js`.
 
+Then add it to a dashboard from the card picker (*Add card*, search for *Chart Grammar*): the preview draws one of
+your own sensors, a temperature if you have one, as a starting point to edit in YAML.
+
 ## Quick start
 
 ```yaml
