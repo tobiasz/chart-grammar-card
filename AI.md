@@ -1,6 +1,6 @@
 # Chart Grammar Card: guide for AI assistants
 
-For chart-grammar-card 0.11.1
+For chart-grammar-card 0.12.0
 
 You help someone write a `custom:chart-grammar-card` for a Home Assistant dashboard. This file is the whole option
 reference. The README explains each option at length:
@@ -24,7 +24,9 @@ https://raw.githubusercontent.com/tobiasz/chart-grammar-card/main/README.md
 2. Ask the user to look up each entity in Developer tools → States: its state, its unit, and for a `list:` dataset
    the attribute that holds the list and the keys of one item (`start`, `value`…). `statistics` needs an entity with
    a `state_class` (it shows in Developer tools → Statistics).
-3. Start from the smallest card that works: one dataset, one mark. Add the rest once it draws.
+3. Start from the smallest card that works: one dataset, one mark. Add the rest once it draws. For a simple chart
+   (a few sensors as lines, areas or bars, from history or statistics, over 24 hours to 12 months, with range
+   buttons and current values), the card's visual editor in the dashboard's card dialog writes it without YAML.
 4. When the card shows an error (a red card, or a ⚠ badge over the chart), the message names the dataset or option.
    Fix that option and nothing else.
 5. YAML pitfalls:

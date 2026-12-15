@@ -17,6 +17,9 @@ Status: early (0.x). Built on TanStack Charts 1.x (stable API). Not affiliated w
 Cards on one dashboard can share a time range, as in Grafana: buttons for 24 h, 7 days, 30 days or a year that every
 card follows, charts and tables alike (see [Shared time range](#shared-time-range), with a recording).
 
+Simple charts need no YAML: a few entities as lines, areas or bars, from history or statistics, are made in the
+card's [visual editor](#visual-editor).
+
 Using an AI assistant to write your cards? Give it [AI.md](AI.md)
 ([raw](https://raw.githubusercontent.com/tobiasz/chart-grammar-card/main/AI.md)): every option, the usual mistakes and
 tested examples in one file.
@@ -36,7 +39,29 @@ download it and reload the browser. Or open it there straight away:
 Resources* as a JavaScript module: `/local/chart-grammar-card.js`.
 
 Then add it to a dashboard from the card picker (*Add card*, search for *Chart Grammar*): the preview draws one of
-your own sensors, a temperature if you have one, as a starting point to edit in YAML.
+your own sensors, a temperature if you have one, as a starting point for the visual editor.
+
+## Visual editor
+
+The card's dialog has a visual editor for simple charts of a few entities:
+
+- **Entities**: sensors (and `input_number`, `number`, `counter`), each with its color. Picking meters only (energy,
+  gas, water: `state_class: total` or `total_increasing`) turns the chart into bars of what each used, from
+  long-term statistics.
+- **Chart**: lines, areas or bars; lines and areas smooth or not.
+- **Data**: history (every recorded value, usually kept for about 10 days), as it is or averaged per 5 or 15 minutes
+  or per hour; or long-term statistics: the mean, minimum, maximum or the amount used (`change`) per hour, day, week
+  or month.
+- **Time**: the last 24 hours, 7 or 30 days or 12 months, and time range buttons on the card for lines and areas,
+  shared by the cards of one group ([Shared time range](#shared-time-range)). Bars stand on the span: today by the
+  hour, 7 or 30 days by the day, 12 months by the month.
+- **Card**: a title, an icon, and the entities' current values in the [header](#header-values-above-the-chart).
+
+It writes the YAML this README describes, so *Show code editor* shows what it made, to take further by hand. It keeps
+as written the options it does not show: `height`, `refresh`, `live`, `interactions`, `legend`, `tooltip`,
+`highlight`, `accessibility`, `scales`, `guides`, `margin`, `clip`, `focus`, and Home Assistant's own (`grid_options`,
+`visibility`, …). A card with anything else (another layer, a transform, `facet`, yesterday next to today) opens in
+the code editor, and the dialog names what the visual editor cannot show. The editor speaks English and Polish.
 
 ## Quick start
 
