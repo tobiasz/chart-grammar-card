@@ -1,6 +1,6 @@
 # Chart Grammar Card: guide for AI assistants
 
-For chart-grammar-card 0.12.1
+For chart-grammar-card 0.13.0
 
 You help someone write a `custom:chart-grammar-card` for a Home Assistant dashboard. This file is the whole option
 reference. The README explains each option at length:
@@ -178,6 +178,27 @@ Colors and the legend: lines, areas and dots get one series per entity (or per `
 
 `areaY` does not pull the y axis to 0. Write `scales: {y: {domain: [0, null]}}` for an axis from 0.
 
+### Pie and donut (`pie`)
+
+The card's own mark, drawn alone: one `pie` and nothing else in `marks`, no `facet`, no zoom, brush or `sync`.
+One slice per entity (the `series` field; `color:` picks another field), its value the rows added up.
+
+| Option | Meaning |
+| --- | --- |
+| `value` | the field or `"= …"` added up; default `v` |
+| `reduce` | `sum` (default), `mean`, `median`, `min`, `max`, `first`, `last`, `count` |
+| `inner` | 0 (pie) to below 1: a donut, e.g. `0.6` |
+| `center` | donut only: `total` or `"= …"` over `total`, `slices`, `hass`, `fmt` |
+| `labels` | `percent`, `value` or `name` on slices of at least 8% |
+| `sort` | `value` (default, largest first) or `none` (`color.domain` order) |
+| `angles` | `[start, end]` degrees clockwise from the top; `[-90, 90]` is a half ring |
+| `gap`, `corner` | degrees between slices (default 1), corner radius in px |
+| `unit`, `precision`, `label`, `tooltip` | as on other marks |
+
+Energy per device over the window: daily statistics with `stat: change`, `reduce: sum` (the default). A temperature:
+`reduce: mean`. The states now: a `state:` dataset of several entities, no `span` needed. The legend is on by
+default and hides slices.
+
 ## Pipelines
 
 `pipeline:` is a list of one-key steps `{transformName: options}`, as in the TanStack Charts transforms:
@@ -232,6 +253,9 @@ when YAML cannot express the chart.
 - `graph_span:` works as an alias of a plain `span`, but write `span`.
 - Time range buttons are `range: {group, options}`, nothing else (no `ranges:`, `time_range:`, `buttons:`). Every card
   that should follow them needs `range: {group: <the same name>}`; `range` without `group` is an error.
+- `chart_type: pie` or `donut` (apexcharts-card) rewritten as bars or a `definition`: write `pie` (`inner: 0.6` for a donut).
+- `pie` next to other marks, or with `facet` / `interactions.zoom`: an error. A pie draws alone.
+- A pie of `stat: sum` statistics adds up running totals. Use `stat: change` per day, or a `state:` dataset.
 - A year or more in a range option without `period: month` (or `day`): hourly statistics for a year are 8,760 rows.
   History is kept 10 days by default, so long options read statistics.
 
@@ -293,4 +317,20 @@ marks:
   - lineY: {data: yesterday, x: t, y: v, strokeDasharray: '4 4', curve: smooth, label: yesterday, unit: '°C'}
   - lineY: {data: today, x: t, y: v, curve: smooth, label: today, unit: '°C'}
 color: {domain: [today, yesterday], range: ['#fb923c', '#94a3b8'], legend: true}
+```
+
+Energy per device over the last 7 days as a donut, the total in the middle:
+
+```yaml
+type: custom:chart-grammar-card
+name: Energy by device
+span: {length: 7d, end: day}
+data:
+  devices:
+    statistics: [sensor.heat_pump_energy, sensor.washer_energy, sensor.dishwasher_energy]
+    period: day
+    stat: change
+    names: {sensor.heat_pump_energy: heat pump, sensor.washer_energy: washer, sensor.dishwasher_energy: dishwasher}
+marks:
+  - pie: {data: devices, inner: 0.6, center: total, labels: percent, unit: kWh, precision: 1}
 ```

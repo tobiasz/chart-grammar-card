@@ -1,0 +1,27 @@
+# Today's energy by device as a donut: daily long-term statistics (`change`) of four energy meters, one slice per
+# meter, the total in the middle and each slice's share on it. The time range buttons switch to the last 7 or 30 days:
+# the daily rows of a meter add up to one slice (`reduce: sum`, the default). A click on a slice opens its meter.
+type: custom:chart-grammar-card
+name: Energy by device
+icon: mdi:chart-donut
+span: {length: 1d, start: day}
+height: 220
+data:
+  devices:
+    statistics: [sensor.heat_pump_energy, sensor.washer_energy, sensor.dishwasher_energy, sensor.oven_energy]
+    period: day
+    stat: change
+    names:
+      sensor.heat_pump_energy: heat pump
+      sensor.washer_energy: washer
+      sensor.dishwasher_energy: dishwasher
+      sensor.oven_energy: oven
+marks:
+  - pie: {data: devices, inner: 0.6, center: total, labels: percent, unit: kWh, precision: 1}
+color: {domain: [heat pump, washer, dishwasher, oven], range: ['#f97316', '#60a5fa', '#34d399', '#f472b6']}
+range:
+  group: devices
+  options:
+    - {span: {length: 1d, start: day}, label: today}
+    - {span: {length: 7d, end: day}, label: 7 days}
+    - {span: {length: 30d, end: day}, label: 30 days}

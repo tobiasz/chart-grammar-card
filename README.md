@@ -48,13 +48,15 @@ The card's dialog has a visual editor for simple charts of a few entities:
 - **Entities**: sensors (and `input_number`, `number`, `counter`), each with its color. Picking meters only (energy,
   gas, water: `state_class: total` or `total_increasing`) turns the chart into bars of what each used, from
   long-term statistics.
-- **Chart**: lines, areas or bars; lines and areas smooth or not.
+- **Chart**: lines, areas, bars or a [pie](#pie-pie-and-donut-charts); lines and areas smooth or not, a pie as a
+  donut with the total in the middle or not.
 - **Data**: history (every recorded value, usually kept for about 10 days), as it is or averaged per 5 or 15 minutes
   or per hour; or long-term statistics: the mean, minimum, maximum or the amount used (`change`) per hour, day, week
-  or month.
+  or month. A pie also takes the entities' state now.
 - **Time**: the last 24 hours, 7 or 30 days or 12 months, and time range buttons on the card for lines and areas,
   shared by the cards of one group ([Shared time range](#shared-time-range)). Bars stand on the span: today by the
-  hour, 7 or 30 days by the day, 12 months by the month.
+  hour, 7 or 30 days by the day, 12 months by the month. A pie adds up today, the last 7 or 30 days or 12 months: a
+  meter's use in it, or the average of the other values.
 - **Card**: a title, an icon, and the entities' current values in the [header](#header-values-above-the-chart).
 
 It writes the YAML this README describes, so *Show code editor* shows what it made, to take further by hand. It keeps
@@ -106,6 +108,7 @@ Every file in [`examples/`](examples) is a complete card (tested in CI against a
 | [bedroom-temperature-distribution](examples/bedroom-temperature-distribution.yaml) | a histogram: a dataset derived with `from:` and `binX` |
 | [typical-day](examples/typical-day.yaml) | a typical day: `groupBy` hour with mean and a min–max band |
 | [device-energy-share](examples/device-energy-share.yaml) | the daily energy share per device, `normalize`d and stacked to 100% |
+| [device-energy-donut](examples/device-energy-donut.yaml) | today's energy by device as a [donut](#pie-pie-and-donut-charts) with the total in the middle, and 7 or 30 days on time range buttons |
 | [energy-year-over-year](examples/energy-year-over-year.yaml) | monthly statistics on a `month` axis, last year laid over this year with `offset: -1y` |
 | [energy-month-forecast](examples/energy-month-forecast.yaml) | this month's forecast from a sensor's current state (`state:`) behind the monthly statistics |
 | [energy-time-range](examples/energy-time-range.yaml) | [time range buttons](#shared-time-range) for the whole dashboard: 7 days, 30 days or a year by month |
@@ -487,7 +490,8 @@ A list of one-key objects `{markName: options}`. Names and options are those of 
 [mark reference](https://tanstack.com/charts/latest/docs/reference)): `lineY`, `lineX`, `areaY`, `areaX`, `barY`,
 `barX`, `rect`, `cell`, `bandX`, `bandY`, `ruleX`, `ruleY`, `tickX`, `tickY`, `text`, `dot`, `differenceY`,
 `differenceX`, `ridgelineY`, `boxY`, `violinY`, `waffleY`, `hexagon`, `arrow`, `link`, `vector`, `dodgeY`,
-`linearRegressionY` (and their X counterparts), plus the data-less `crosshair` and `frame`.
+`linearRegressionY` (and their X counterparts), plus the data-less `crosshair` and `frame`. A
+[`pie`](#pie-pie-and-donut-charts) is the card's own mark: a pie or donut chart, drawn alone.
 
 A channel given as text is a field of the row (`x: t`, `y: v`). Text starting with `=` is a JS expression over the row
 `d`: `y: "= d.v * 100"`, `fill: "= d.v > 50 ? '#f87171' : '#38bdf8'"`. `stroke` and `fill` are always a color (or an
@@ -527,6 +531,56 @@ marks:
   - lineY: {data: t, x: t, y: return, label: return}
 color: {domain: [flow, return], range: ['#fb923c', '#60a5fa'], legend: true}
 ```
+
+### `pie`: pie and donut charts
+
+`pie` draws a dataset as one ring of slices: a slice per entity (by default), its size the entity's value over the
+window added up. With `inner` it is a donut, with `center` a text in its middle. It draws alone: one `pie` and no other
+layers in `marks`, no `facet`, and no zoom, brush or `sync` (a pie has no time axis). Shared time range buttons work.
+
+```yaml
+type: custom:chart-grammar-card
+name: Energy by device, last 30 days
+span: {length: 30d, end: day}
+height: 220
+data:
+  devices:
+    statistics: [sensor.heat_pump_energy, sensor.washer_energy, sensor.dishwasher_energy, sensor.oven_energy]
+    period: day
+    stat: change
+    names:
+      sensor.heat_pump_energy: heat pump
+      sensor.washer_energy: washer
+      sensor.dishwasher_energy: dishwasher
+      sensor.oven_energy: oven
+marks:
+  - pie: {data: devices, inner: 0.6, center: total, labels: percent, precision: 0}
+```
+
+| Option | Meaning |
+| --- | --- |
+| `value` | the field (or `"= …"` over the row `d`) added up into a slice; default `v` |
+| `color` | what makes a slice: a field or `"= …"`; default `series` (the entity's name, or its `names:` entry) |
+| `reduce` | how a slice's rows become one value: `sum` (default), `mean`, `median`, `min`, `max`, `first`, `last`, `count` (rows); `sum` of daily `change` is the use over the window, `mean` of a temperature its average |
+| `inner` | 0 (a pie, default) to below 1 (a thin ring): the hole's radius as a share of the ring's, e.g. `0.6` |
+| `center` | on a donut: `total` (the sum of the slices shown, with their unit when they share one) or `"= …"` over `total`, `slices` (each with `slice`, `value`, `share` 0–1, `valueText`, `shareText`, `entity`) and `hass`, e.g. `"= fmt(total / 1000, 1) + ' MWh'"` |
+| `labels` | text on the slices of at least 8%: `percent`, `value` or `name`; none by default |
+| `sort` | `value` (default): largest first, clockwise from the top; `none`: the order of `color.domain`, else of the rows |
+| `angles` | `[start, end]` in degrees, clockwise from the top: `[-90, 90]` is the upper half ring, a gauge with `inner` |
+| `gap` | degrees between slices, default 1; `0` for none |
+| `corner` | rounded slice corners, in pixels |
+| `unit`, `precision`, `label`, `tooltip` | as on other marks; `precision: {washer: 2}` per slice |
+| `stroke`, `strokeWidth`, `fillOpacity`, `opacity` | passed to TanStack's `radialArc` |
+
+- A slice's value has the entity's unit (none with `reduce: count`), or `unit` when given. Slices that add up to 0 or
+  less, or to no number, are not drawn.
+- The legend is on by default (`color: {legend: false}` hides it). Its buttons hide and show slices, and the shares
+  and `center: total` are of the slices shown. `color.domain` and `color.range` fix each slice's color.
+- The tooltip names the slice with its value and share (`heat pump` / `12.4 kWh (63%)`); a `tooltip: "= …"` line
+  gets the slice as `d`. Pressing a slice opens its entity's more-info dialog, or runs `tap_action` with it.
+- The description and the table view list the slices with their values and shares.
+- With `state:` data a pie shows the entities' states now: `{state: [sensor.a, sensor.b]}`, no `span` needed. In
+  the [visual editor](#visual-editor) that is the data source "now".
 
 ## `scales`, `color`, `facet`, `tooltip`
 
