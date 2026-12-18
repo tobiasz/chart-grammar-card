@@ -17,7 +17,7 @@ Status: early (0.x). Built on TanStack Charts 1.x (stable API). Not affiliated w
 Cards on one dashboard can share a time range, as in Grafana: buttons for 24 h, 7 days, 30 days or a year that every
 card follows, charts and tables alike (see [Shared time range](#shared-time-range), with a recording).
 
-Simple charts need no YAML: a few entities as lines, areas or bars, from history or statistics, are made in the
+Simple charts need no YAML: a few entities as lines, areas, bars, a pie or a gauge, from history or statistics, are made in the
 card's [visual editor](#visual-editor).
 
 Using an AI assistant to write your cards? Give it [AI.md](AI.md)
@@ -48,15 +48,16 @@ The card's dialog has a visual editor for simple charts of a few entities:
 - **Entities**: sensors (and `input_number`, `number`, `counter`), each with its color. Picking meters only (energy,
   gas, water: `state_class: total` or `total_increasing`) turns the chart into bars of what each used, from
   long-term statistics.
-- **Chart**: lines, areas, bars or a [pie](#pie-pie-and-donut-charts); lines and areas smooth or not, a pie as a
-  donut with the total in the middle or not.
+- **Chart**: lines, areas, bars, a [pie](#pie-pie-and-donut-charts) or a [gauge](#gauge-gauges-and-rings); lines
+  and areas smooth or not, a pie as a donut with the total in the middle or not, a gauge on a scale of your own (empty:
+  0 to 100 for values in %), with a needle for one entity. Several entities in a gauge are rings.
 - **Data**: history (every recorded value, usually kept for about 10 days), as it is or averaged per 5 or 15 minutes
   or per hour; or long-term statistics: the mean, minimum, maximum or the amount used (`change`) per hour, day, week
-  or month. A pie also takes the entities' state now.
+  or month. A pie or gauge also takes the entities' state now.
 - **Time**: the last 24 hours, 7 or 30 days or 12 months, and time range buttons on the card for lines and areas,
   shared by the cards of one group ([Shared time range](#shared-time-range)). Bars stand on the span: today by the
-  hour, 7 or 30 days by the day, 12 months by the month. A pie adds up today, the last 7 or 30 days or 12 months: a
-  meter's use in it, or the average of the other values.
+  hour, 7 or 30 days by the day, 12 months by the month. A pie or gauge adds up today, the last 7 or 30 days or 12
+  months: a meter's use in it, or the average of the other values.
 - **Card**: a title, an icon, and the entities' current values in the [header](#header-values-above-the-chart).
 
 It writes the YAML this README describes, so *Show code editor* shows what it made, to take further by hand. It keeps
@@ -109,6 +110,8 @@ Every file in [`examples/`](examples) is a complete card (tested in CI against a
 | [typical-day](examples/typical-day.yaml) | a typical day: `groupBy` hour with mean and a min–max band |
 | [device-energy-share](examples/device-energy-share.yaml) | the daily energy share per device, `normalize`d and stacked to 100% |
 | [device-energy-donut](examples/device-energy-donut.yaml) | today's energy by device as a [donut](#pie-pie-and-donut-charts) with the total in the middle, and 7 or 30 days on time range buttons |
+| [humidity-gauge](examples/humidity-gauge.yaml) | humidity now as a [gauge](#gauge-gauges-and-rings), coloured by its step (dry, comfortable, damp) |
+| [battery-rings](examples/battery-rings.yaml) | sensor batteries as rings, each to 100 %, with names and levels at their start |
 | [energy-year-over-year](examples/energy-year-over-year.yaml) | monthly statistics on a `month` axis, last year laid over this year with `offset: -1y` |
 | [energy-month-forecast](examples/energy-month-forecast.yaml) | this month's forecast from a sensor's current state (`state:`) behind the monthly statistics |
 | [energy-time-range](examples/energy-time-range.yaml) | [time range buttons](#shared-time-range) for the whole dashboard: 7 days, 30 days or a year by month |
@@ -491,7 +494,8 @@ A list of one-key objects `{markName: options}`. Names and options are those of 
 `barX`, `rect`, `cell`, `bandX`, `bandY`, `ruleX`, `ruleY`, `tickX`, `tickY`, `text`, `dot`, `differenceY`,
 `differenceX`, `ridgelineY`, `boxY`, `violinY`, `waffleY`, `hexagon`, `arrow`, `link`, `vector`, `dodgeY`,
 `linearRegressionY` (and their X counterparts), plus the data-less `crosshair` and `frame`. A
-[`pie`](#pie-pie-and-donut-charts) is the card's own mark: a pie or donut chart, drawn alone.
+[`pie`](#pie-pie-and-donut-charts) and [`gauge`](#gauge-gauges-and-rings) are the card's own marks: a pie or donut
+chart, and a gauge or rings, each drawn alone.
 
 A channel given as text is a field of the row (`x: t`, `y: v`). Text starting with `=` is a JS expression over the row
 `d`: `y: "= d.v * 100"`, `fill: "= d.v > 50 ? '#f87171' : '#38bdf8'"`. `stroke` and `fill` are always a color (or an
@@ -581,6 +585,65 @@ marks:
 - The description and the table view list the slices with their values and shares.
 - With `state:` data a pie shows the entities' states now: `{state: [sensor.a, sensor.b]}`, no `span` needed. In
   the [visual editor](#visual-editor) that is the data source "now".
+
+### `gauge`: gauges and rings
+
+`gauge` draws one value on a scale as a gauge, or several values as rings, each on its own scale. A value is the
+entity's last value in the window (its state now with `state:` data), or its rows reduced as in `pie`. Like a pie it
+draws alone, without `facet`, zoom, brush or `sync`.
+
+```yaml
+type: custom:chart-grammar-card
+name: House power
+height: 180
+data:
+  power: {state: sensor.house_power}
+marks:
+  - gauge:
+      data: power
+      max: 6000
+      needle: true
+      angles: [-135, 135]
+      precision: 0
+      steps: {0: '#34d399', 3000: '#fbbf24', 4500: '#f87171'}
+```
+
+Today's solar energy against the day's forecast:
+
+```yaml
+type: custom:chart-grammar-card
+name: Solar today
+span: {length: 1d, start: day}
+height: 160
+data:
+  pv: {statistics: sensor.solar_energy, period: hour, stat: change}
+marks:
+  - gauge: {data: pv, reduce: sum, max: "= Number(hass.states['sensor.solar_forecast_today'].state)"}
+```
+
+| Option | Meaning |
+| --- | --- |
+| `value`, `color` | as in `pie`: the value field (default `v`) and what makes a ring (default `series`, one per entity) |
+| `reduce` | `last` (default: the latest value), `sum` (a meter's `change` over the window), `mean`, `median`, `min`, `max`, `first`, `count` |
+| `min`, `max` | the scale: a number, `"= …"` over `hass` and the ring `d` (`d.ring`, `d.entity`, `d.value`), or either per ring by its name or entity (`max: {door: 100, sensor.leak_battery: 50}`); `min` is 0 by default, `max` 100 for values in %, else needed |
+| `base` | where the arc starts, default `min`: `0` on a scale from -5000 to 5000 fills to the left for negative values and to the right for positive ones |
+| `steps` | `{from: color}`: the arc takes the colour of the highest step its value reaches (below the first: the ring's own colour); with `needle` the steps are drawn as bands |
+| `needle` | a needle at the value over the track or the steps, instead of a filled arc; one value only |
+| `angles` | `[start, end]` in degrees, clockwise from the top; default `[-90, 90]` (a half ring) for one value, `[0, 270]` for rings |
+| `inner` | the hole as a share of the radius: default 0.7 for one value (0.82 with a needle), 0.3 for rings |
+| `center` | the text in the middle: `value` (default for one value), `false`, or `"= …"` over `rings` (each with `ring`, `value`, `min`, `max`, `fraction` 0–1, `valueText`) and `hass` |
+| `labels` | rings: the name and value at the start of each ring; on by default when the rings start at the top and leave a gap, else the legend names them |
+| `limits` | one value: `min` and `max` under the ends of the arc (default on, unless the arc is nearly a full circle) |
+| `corner` | rounded arc ends: `full` (default), a radius in pixels, or 0 (the default with a needle) |
+| `unit`, `precision`, `label`, `tooltip` | as on other marks |
+
+- A value beyond the scale stops the arc at its end; the text shows the value itself. A ring without a number (an
+  entity `unavailable`) has its track only and the value `–`.
+- The first ring is the outer one. Hovering a ring dims the others; the tooltip shows its value and where it sits on
+  the scale (`1,500 W (75%)`), pressing it opens its entity. With a legend (`color: {legend: true}`, the default on
+  full rings) its buttons hide and show rings.
+- A half ring fills the card's width: set `height` to about half the card's width, plus room for the limits.
+- The description and the table view list each ring with its value, scale and place on the scale.
 
 ## `scales`, `color`, `facet`, `tooltip`
 

@@ -1,6 +1,6 @@
 # Chart Grammar Card: guide for AI assistants
 
-For chart-grammar-card 0.13.0
+For chart-grammar-card 0.14.0
 
 You help someone write a `custom:chart-grammar-card` for a Home Assistant dashboard. This file is the whole option
 reference. The README explains each option at length:
@@ -199,6 +199,23 @@ Energy per device over the window: daily statistics with `stat: change`, `reduce
 `reduce: mean`. The states now: a `state:` dataset of several entities, no `span` needed. The legend is on by
 default and hides slices.
 
+### Gauge and rings (`gauge`)
+
+The card's own mark, drawn alone like `pie`. One entity is a gauge (a half ring by default), several are rings (the
+first outermost), each on its own scale.
+
+| Option | Meaning |
+| --- | --- |
+| `value`, `color`, `reduce` | as in `pie`, but `reduce` defaults to `last` (the current value); `sum` for a meter's use |
+| `min`, `max` | a number, `"= …"` (over `hass` and the ring `d`), or `{ring name or entity: …}`; `min` 0, `max` 100 for %, else required |
+| `base` | where the arc starts (default `min`); `0` on a signed scale |
+| `steps` | `{from: color}`, e.g. `{0: '#34d399', 60: '#fbbf24', 85: '#f87171'}` |
+| `needle` | `true`: a needle over the steps (one entity only) |
+| `angles` | default `[-90, 90]` for one, `[0, 270]` for rings |
+| `center` | `value` (default for one), `false` or `"= …"` over `rings`, `hass` |
+| `labels`, `limits` | `false` hides the ring names / the min and max |
+| `inner`, `corner` | hole share; `full` (default) or px |
+
 ## Pipelines
 
 `pipeline:` is a list of one-key steps `{transformName: options}`, as in the TanStack Charts transforms:
@@ -254,7 +271,10 @@ when YAML cannot express the chart.
 - Time range buttons are `range: {group, options}`, nothing else (no `ranges:`, `time_range:`, `buttons:`). Every card
   that should follow them needs `range: {group: <the same name>}`; `range` without `group` is an error.
 - `chart_type: pie` or `donut` (apexcharts-card) rewritten as bars or a `definition`: write `pie` (`inner: 0.6` for a donut).
-- `pie` next to other marks, or with `facet` / `interactions.zoom`: an error. A pie draws alone.
+- `pie` or `gauge` next to other marks, or with `facet` / `interactions.zoom`: an error. Each draws alone.
+- A `gauge` of a sensor that is not in % without `max`: an error. Give `max` (a number, or `"= …"` reading an entity).
+- HA's built-in gauge card `severity: {green: 0, yellow: 45, red: 85}`: write `steps: {0: green, 45: yellow, 85: red}`
+  (any CSS colours); `needle: true` for its needle.
 - A pie of `stat: sum` statistics adds up running totals. Use `stat: change` per day, or a `state:` dataset.
 - A year or more in a range option without `period: month` (or `day`): hourly statistics for a year are 8,760 rows.
   History is kept 10 days by default, so long options read statistics.
@@ -333,4 +353,17 @@ data:
     names: {sensor.heat_pump_energy: heat pump, sensor.washer_energy: washer, sensor.dishwasher_energy: dishwasher}
 marks:
   - pie: {data: devices, inner: 0.6, center: total, labels: percent, unit: kWh, precision: 1}
+```
+
+Sensor batteries as rings, red below 20 %:
+
+```yaml
+type: custom:chart-grammar-card
+name: Batteries
+data:
+  batteries:
+    state: [sensor.front_door_battery, sensor.window_battery, sensor.motion_battery]
+    names: {sensor.front_door_battery: front door, sensor.window_battery: window, sensor.motion_battery: motion}
+marks:
+  - gauge: {data: batteries, precision: 0, steps: {0: '#f87171', 20: '#fbbf24', 40: '#34d399'}}
 ```

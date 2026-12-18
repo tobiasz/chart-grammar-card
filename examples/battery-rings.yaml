@@ -1,0 +1,16 @@
+# Sensor batteries as rings: one ring per sensor, each from 0 to 100 %, the name and level at its start and its
+# colour by step (red below 20 %, yellow below 40 %). The first sensor is the outer ring; hovering one dims the others.
+type: custom:chart-grammar-card
+name: Batteries
+icon: mdi:battery-heart-variant
+height: 200
+data:
+  batteries:
+    state: [sensor.front_door_battery, sensor.window_battery, sensor.motion_battery, sensor.leak_battery]
+    names:
+      sensor.front_door_battery: front door
+      sensor.window_battery: window
+      sensor.motion_battery: motion
+      sensor.leak_battery: leak
+marks:
+  - gauge: {data: batteries, precision: 0, steps: {0: '#f87171', 20: '#fbbf24', 40: '#34d399'}}

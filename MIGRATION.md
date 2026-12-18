@@ -94,7 +94,7 @@ for apexcharts-card 3.0 (December 2026) also use the options in "Mapping: apexch
 | `span.end` / `graph_span` reaching into the future (forecasts, tomorrow's prices) | `span: {length: 48h, start: day}` (today and tomorrow) or `span: {length: 48h, offset: +24h}` (24 h back, 24 h ahead) |
 | `chart_type: scatter` | `dot` |
 | `chart_type: pie`, `donut` | one `pie` mark over one dataset of every series' entity (`pie` draws alone); `donut` adds `inner: 0.6` (and `center: total` for a total in the middle). The series' last value: a `state:` dataset (`state: [a, b]`, no `span`); with `group_by` over the span: `statistics` (`stat: change` for meters) or `history` and `reduce: sum` / `mean` / `max`… on the pie. Series `name` → `names` in the dataset, `color` → `color: {domain, range}` |
-| `chart_type: radialBar` | the `definition` escape hatch, or keep ApexCharts |
+| `chart_type: radialBar` | one `gauge` mark over one dataset of every series' entity: one series is a gauge, several are rings, each on its own scale (`max` per ring: `{name: 100}`; values in % default to 0–100). Last values as for `pie` (`state:` or `reduce`). `angles: [0, 270]` is the default of rings; ApexCharts' full circle is `angles: [0, 360]` (then the legend names them). Series `color` → `color: {domain, range}`, or `steps` for colours by value |
 | `apex_config.chart.zoom.enabled: true`, the toolbar's zoom | `interactions: {zoom: x}` (Ctrl + wheel, pinch, drag to pan, double click resets) |
 | `brush` (a small chart selecting the main chart's range) | `interactions: {brush: true}`: a drag on the chart itself zooms to the range; no second chart. List under "Differences" |
 | tooltips shared between cards | `interactions: {sync: <group>}` on every card of the group |

@@ -1,0 +1,11 @@
+# Bedroom humidity now as a gauge: the state on a half ring from 0 to 100 % (the default scale of values in %),
+# coloured by its step: orange when the air is dry, green in the comfort zone, blue when it is damp. The card redraws
+# when the state changes; a click opens the sensor.
+type: custom:chart-grammar-card
+name: Bedroom humidity
+icon: mdi:water-percent
+height: 160
+data:
+  now: {state: sensor.bedroom_humidity}
+marks:
+  - gauge: {data: now, precision: 0, steps: {0: '#fb923c', 40: '#34d399', 60: '#60a5fa'}}
