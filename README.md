@@ -120,6 +120,8 @@ Every file in [`examples/`](examples) is a complete card (tested in CI against a
 
 ![An hourly energy heatmap over four weeks and room temperatures as small multiples, dark theme](https://raw.githubusercontent.com/tobiasz/chart-grammar-card/main/docs/images/heatmap-small-multiples-dark.png)
 
+![Energy by device as a donut with the total in the middle, bedroom humidity as a gauge and four sensor batteries as rings, dark theme](https://raw.githubusercontent.com/tobiasz/chart-grammar-card/main/docs/images/pie-gauge-dark.png)
+
 Colors follow your Home Assistant theme; the same cards in the default light theme:
 
 ![The humidity and solar cards in a light theme](https://raw.githubusercontent.com/tobiasz/chart-grammar-card/main/docs/images/light-theme.png)
