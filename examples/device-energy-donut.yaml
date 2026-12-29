@@ -1,10 +1,11 @@
-# Today's energy by device as a donut: daily long-term statistics (`change`) of four energy meters, one slice per
-# meter, the total in the middle and each slice's share on it. The time range buttons switch to the last 7 or 30 days:
-# the daily rows of a meter add up to one slice (`reduce: sum`, the default). A click on a slice opens its meter.
+# The last 7 days of energy by device as a donut: daily long-term statistics (`change`) of four energy meters, one
+# slice per meter, the total in the middle and each slice's share on it. The daily rows of a meter add up to one slice
+# (`reduce: sum`, the default). The time range buttons switch to today or the last 30 days. A click on a slice opens
+# its meter.
 type: custom:chart-grammar-card
 name: Energy by device
 icon: mdi:chart-donut
-span: {length: 1d, start: day}
+span: {length: 7d, end: day}
 height: 220
 data:
   devices:

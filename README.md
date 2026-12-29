@@ -109,7 +109,7 @@ Every file in [`examples/`](examples) is a complete card (tested in CI against a
 | [bedroom-temperature-distribution](examples/bedroom-temperature-distribution.yaml) | a histogram: a dataset derived with `from:` and `binX` |
 | [typical-day](examples/typical-day.yaml) | a typical day: `groupBy` hour with mean and a min–max band |
 | [device-energy-share](examples/device-energy-share.yaml) | the daily energy share per device, `normalize`d and stacked to 100% |
-| [device-energy-donut](examples/device-energy-donut.yaml) | today's energy by device as a [donut](#pie-pie-and-donut-charts) with the total in the middle, and 7 or 30 days on time range buttons |
+| [device-energy-donut](examples/device-energy-donut.yaml) | the last 7 days of energy by device as a [donut](#pie-pie-and-donut-charts) with the total in the middle, and today or 30 days on time range buttons |
 | [humidity-gauge](examples/humidity-gauge.yaml) | humidity now as a [gauge](#gauge-gauges-and-rings), coloured by its step (dry, comfortable, damp) |
 | [battery-rings](examples/battery-rings.yaml) | sensor batteries as rings, each to 100 %, with names and levels at their start |
 | [energy-year-over-year](examples/energy-year-over-year.yaml) | monthly statistics on a `month` axis, last year laid over this year with `offset: -1y` |
@@ -842,7 +842,8 @@ marks:
 range: {group: house}
 ```
 
-- At first nothing is selected and every card shows its own `span`. A press selects that option for the whole group:
+- At first nothing is selected and every card shows its own `span`; the button of that span is shown pressed, if the
+  card offers it (with a `period` or `resample` only when its datasets have the same). A press selects that option for the whole group:
   every card of the group fetches its span at once, and the button is shown pressed. Pressed again, it clears the
   selection: every card has its own span again.
 - `period` replaces the `period` of every statistics dataset of the group, and `resample` the `resample` of every
@@ -853,7 +854,7 @@ range: {group: house}
   `span`, `label`, `period` and `resample`. The label defaults to the span as written (`7d`; `{length: 12mo, end:
   month}` reads "12mo"); write labels in your dashboard's language.
 - Cards compare options by span, period and resample, never by label: two cards may offer different buttons, and a
-  card's button is pressed when the group's selection is its range.
+  card's button is pressed when the group's selection (without one, the card's own span) is its range.
 - The selection applies while a card of the group that shows buttons is on screen; a view without one shows every
   card with its own span.
 - The browser remembers the selection per group (in its local storage, not per user) and the next visit starts with
